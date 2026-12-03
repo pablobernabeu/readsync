@@ -42,9 +42,10 @@ jobs:
           python-version: "3.13"
       - name: Install
         run: python -m pip install -e ".[dev]" "pymovements>=0.28"
-      # The test skips when pymovements cannot be imported, so without this check
-      # a failed installation would pass unnoticed. The version tested shows in
-      # the log.
+      # If pymovements cannot be imported, the test module skips and pytest
+      # exits with status 5, because it collected no tests, so the job fails
+      # without this check too. The check fails first, with the import error
+      # itself, and shows the version tested in the log.
       - name: Check that pymovements has the reading measures
         run: >-
           python -c "import pymovements;
