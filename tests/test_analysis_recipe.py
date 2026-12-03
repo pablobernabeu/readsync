@@ -4,9 +4,11 @@ The recipe needs pymovements 0.28 or later, so these tests are skipped without i
 session runs with readsync's EyeLink backend, its marker sink and the headless presenter, and a
 stand-in for pylink plays the Host PC. The stand-in writes the data file as edf2asc converts
 it, with every message that readsync sends, at the point in the trial where readsync sends it,
-and with the eye movements of a plan while it records. A change to readsync's messages
-therefore changes the file that these tests read. The measures are checked against values
-worked out from the plan without pymovements.
+and with the eye movements of a plan while it records. As a real EyeLink does, it also reports
+the gaze resting on the drift-check target as a fixation from just after START, and closes the
+fixation in progress when recording stops. A change to readsync's messages therefore changes the
+file that these tests read. The measures are checked against values worked out from the plan
+without pymovements.
 """
 
 from __future__ import annotations
@@ -45,7 +47,9 @@ pytest.importorskip("pymovements", minversion="0.28")
 
 _RECIPE = Path(__file__).resolve().parent.parent / "examples" / "analyse_pymovements.py"
 
-LAYOUT = FixedWidthLayout(char_width=16, line_height=40, max_chars_per_line=40, x0=200, y0=480)
+# The drift-check target, at the centre of the 1920 x 1080 screen, lies on "nurse" in DOCTOR's
+# second line and below RAIN's only line.
+LAYOUT = FixedWidthLayout(char_width=16, line_height=40, max_chars_per_line=40, x0=600, y0=480)
 # Ids that read as numbers, which the recipe must keep as text. RAIN's id sorts before DOCTOR's,
 # so in the recipe's sorted table the last word of RAIN's single line comes just before DOCTOR's
 # first word, which lies on a line with the same number. spaces="split" must not join their
@@ -74,11 +78,13 @@ ITEMS = [
 # The first two items take 4 s of virtual time with their prompt and questions, and each
 # passage lasts 0.5 s, so the session stops during the third passage.
 _ABORT_AFTER_S = 4.2
+_STOPPED_TRIAL = 3
 
 # Each trial's eye movements, in the order made. A fixation is given by the word whose box
 # places it, its distance in letters from the box's left edge and its length in samples as
 # EFIX gives it. A distance past the end of the word places the fixation on the space after
-# it or beyond the end of the line. A word of None is a blink.
+# it or beyond the end of the line. A word of None is a blink. A trial's last fixation is still
+# in progress when recording stops, so its EFIX is longer.
 PLANS: dict[int, list[tuple[int | None, float, int]]] = {
     1: [
         (0, 1.5, 201),
@@ -125,6 +131,11 @@ _PUPIL = {"L": 980, "R": 1010}
 # The gaze of the drift check, at the centre of the 1920 x 1080 screen.
 _CENTRE = (960.0, 540.0)
 _SACCADE_MS = 20
+# The first fixation of a recording starts this long after START, as in the 1000 Hz recordings of
+# pymovements' toy dataset.
+_FIRST_SFIX_MS = 7
+# readsync's EyeLink backend stops recording this long after a passage ends or the session stops.
+_STOP_DELAY_MS = 100
 
 
 def _areas(trial: int) -> list[InterestArea]:
@@ -151,8 +162,10 @@ class _HostPC:
 
     readsync's EyeLink backend calls it as it would call pylink's ``EyeLink``. The Host PC's
     clock counts milliseconds, a message takes one, and while recording the Host PC writes a
-    sample every millisecond. The first request for a sample in a recording plays the trial's
-    plan. Fetching the data file writes its ASC conversion beside the local copy.
+    sample every millisecond. A recording opens with a fixation on the drift-check target, and
+    the first request for a sample plays the trial's plan. Each fixation lasts until the eyes
+    next move or recording stops. Fetching the data file writes its ASC conversion beside the
+    local copy.
     """
 
     def __init__(self, eyes: str) -> None:
@@ -164,6 +177,8 @@ class _HostPC:
         self.recordings = 0
         self.played = False
         self.gaze: tuple[float, float] | None = _CENTRE
+        # The onset of the fixation in progress.
+        self.fixation: int | None = None
         self.calibration_message = ""
 
     def wait(self, ms: int) -> None:
@@ -185,8 +200,26 @@ class _HostPC:
         fields.append("....." if len(self.eyes) == 2 else "...")
         self.lines.append("\t".join(fields))
 
+    def _fixate(self) -> None:
+        self.fixation = self.clock
+        self.lines += [f"SFIX {eye}   {self.clock}" for eye in self.eyes]
+
+    def _end_fixation(self, last: int) -> None:
+        """End the fixation in progress, if any, with its last sample at ``last``."""
+        if self.fixation is None:
+            return
+        assert self.gaze is not None
+        x, y = self.gaze
+        for eye in self.eyes:
+            self.lines.append(
+                f"EFIX {eye}   {self.fixation}\t{last}\t{last - self.fixation + 1}\t"
+                f"{x + _EYE_OFFSET[eye]:7.1f}\t{y:7.1f}\t{_PUPIL[eye]:7d}"
+            )
+        self.fixation = None
+
     def _play(self, trial: int) -> None:
         for position, samples in _positions(trial):
+            self._end_fixation(self.clock - 1)
             if position is None:
                 onset = self.clock
                 before, self.gaze = self.gaze, None
@@ -197,16 +230,9 @@ class _HostPC:
                 ]
                 self.gaze = before
                 continue
-            x, y = position
-            self._saccade(x, y)
-            onset = self.clock
-            self.lines += [f"SFIX {eye}   {onset}" for eye in self.eyes]
+            self._saccade(*position)
+            self._fixate()
             self.wait(samples)
-            for eye in self.eyes:
-                self.lines.append(
-                    f"EFIX {eye}   {onset}\t{self.clock - 1}\t{samples}\t"
-                    f"{x + _EYE_OFFSET[eye]:7.1f}\t{y:7.1f}\t{_PUPIL[eye]:7d}"
-                )
 
     def _saccade(self, x: float, y: float) -> None:
         assert self.gaze is not None
@@ -286,21 +312,26 @@ class _HostPC:
         self.recordings += 1
         eyes = "\t".join(_EYE_NAMES[eye] for eye in self.eyes)
         t = self.clock
+        start = t + 1
         self.lines += [
             f"MSG\t{t} RECCFG CR 1000 2 1 {self.eyes}",
             f"MSG\t{t} ELCLCFG BTABLER",
             f"MSG\t{t} GAZE_COORDS 0.00 0.00 1919.00 1079.00",
-            f"START\t{t + 1} \t{eyes}\tSAMPLES\tEVENTS",
+            f"START\t{start} \t{eyes}\tSAMPLES\tEVENTS",
             "PRESCALER\t1",
             "VPRESCALER\t1",
             "PUPIL\tAREA",
             f"EVENTS\tGAZE\t{eyes}\tRATE\t1000.00\tTRACKING\tCR\tFILTER\t2",
             f"SAMPLES\tGAZE\t{eyes}\tRATE\t1000.00\tTRACKING\tCR\tFILTER\t2",
         ]
-        self.clock += 1
+        self.clock = start
         self.recording = True
         self.played = False
         self.sendMessage(f"!MODE RECORD CR 1000 2 1 {self.eyes}")
+        # The eyes rest on the drift-check target, which the EyeLink reports as a fixation once
+        # it has a few samples.
+        self.wait(start + _FIRST_SFIX_MS - self.clock)
+        self._fixate()
         return 0
 
     def eyeAvailable(self) -> int:
@@ -313,6 +344,8 @@ class _HostPC:
         return None
 
     def stopRecording(self) -> None:
+        # As in real data files, the fixation in progress ends one sample before the last.
+        self._end_fixation(self.clock - 2)
         self.lines.append(f"END\t{self.clock} \tSAMPLES\tEVENTS\tRES\t  38.54\t  31.76")
         self.recording = False
 
@@ -443,21 +476,31 @@ def _expected(trial: int, shift: float, spaces: str) -> dict[int, dict[str, obje
 
     ``shift`` moves the planned gaze sideways, as the left eye's is. With ``spaces="none"``,
     each fixation is placed with readsync's own ``locate``, as the session placed gaze. A
-    fixation's duration is offset minus onset, one sample less than its EFIX length.
+    fixation's duration is offset minus onset, one sample less than its EFIX length. The
+    fixation on the drift-check target is not in the plan, as it must not be in the measures.
     """
     areas = _areas(trial)
+    plan = _positions(trial)
     # (word, duration, letter) of each fixation on a word, in the order made.
     sequence: list[tuple[int, int, int | None]] = []
-    for position, samples in _positions(trial):
+    for i, (position, samples) in enumerate(plan):
         if position is None:
             continue
+        duration = samples - 1
+        if i == len(plan) - 1:
+            # The last fixation is still in progress when the passage is cleared. The Host PC
+            # receives passage_offset straight after the plan, and the recipe ends the fixation
+            # there, so its duration is its number of samples. The trial that stopped has no
+            # passage_offset, so its last fixation runs on until recording stops, 100 ms later,
+            # and ends one sample before the last.
+            duration = samples + _STOP_DELAY_MS - 2 if trial == _STOPPED_TRIAL else samples
         x, y = position[0] + shift, position[1]
         area = locate(areas, x, y) if spaces == "none" else _split_locate(areas, x, y)
         if area is None:
             continue
         letter = math.floor((x - area.x1) / LAYOUT.char_width)
         on_letter = 0 <= letter < len(area.word.text)
-        sequence.append((area.word.index, samples - 1, letter if on_letter else None))
+        sequence.append((area.word.index, duration, letter if on_letter else None))
 
     expected: dict[int, dict[str, object]] = {}
     for area in areas:
@@ -536,7 +579,16 @@ def test_words_after_the_session_stopped_count_as_never_fixated(
 ) -> None:
     rows = measures("monocular")
     assert [rows[3, word]["skipped"] for word in range(len(DOCTOR.words))] == [0] * 3 + [1] * 11
-    assert [rows[3, word]["FFD"] for word in range(3)] == [213, 238, 227]
+    assert [rows[3, word]["FFD"] for word in range(2)] == [213, 238]
+
+
+def test_the_fixation_in_progress_when_the_session_stopped_runs_on_until_recording_stops(
+    measures: Callable[..., Rows],
+) -> None:
+    # The data file does not record when the session stopped, so the fixation in progress then,
+    # which had lasted 228 samples, runs on until recording stops 100 ms later, and ends one
+    # sample before the last.
+    assert measures("monocular")[3, 2]["FFD"] == 228 + _STOP_DELAY_MS - 2
 
 
 def test_durations_are_one_sample_shorter_than_in_efix(measures: Callable[..., Rows]) -> None:
@@ -588,23 +640,60 @@ def test_each_eye_of_a_binocular_recording_has_its_own_measures(
     assert [right[1, word]["LP"] for word in range(3)] == [2, 3, 4]
 
 
-def test_fixations_outside_every_trial_are_left_out(
+def test_the_fixation_on_the_drift_check_target_is_left_out(
+    files: dict[str, Path], measures: Callable[..., Rows]
+) -> None:
+    lines = files["monocular"].read_text(encoding="utf-8").splitlines()
+    shown = next(int(line.split()[1]) for line in lines if " passage_onset " in line)
+    onset, offset, _, x, y = next(line.split() for line in lines if line.startswith("EFIX"))[2:7]
+    # The data file's first fixation lies on the target from before the first passage appears,
+    # and the target lies on "nurse".
+    assert int(onset) < shown <= int(offset)
+    assert (float(x), float(y)) == _CENTRE
+    target = locate(_areas(1), *_CENTRE)
+    assert target is not None and target.word.text == "nurse"
+    rows = measures("monocular")
+    # Counted as the trial's first fixation, it would take the first pass from every word
+    # before "nurse".
+    assert [rows[1, word]["FPF"] for word in range(9)] == [1, 1, 0, 1, 1, 1, 1, 0, 1]
+    assert rows[1, 8]["TFC"] == 2
+
+
+def test_only_fixations_that_start_while_the_passage_is_shown_count(
     recipe: ModuleType, files: dict[str, Path], measures: Callable[..., Rows], tmp_path: Path
 ) -> None:
     lines = files["monocular"].read_text(encoding="utf-8").splitlines(keepends=True)
     opening = next(i for i, line in enumerate(lines) if line.endswith(" TRIALID 00\n"))
-    third = [line for line in lines[opening:] if line.startswith("SFIX")][2]
-    # The second trial now opens with its third fixation, so the first two lie between trials.
-    lines[opening] = f"MSG\t{third.split()[-1]} TRIALID 00\n"
-    late = tmp_path / "late.asc"
-    late.write_text("".join(lines), encoding="utf-8")
-    table = recipe.reading_measures(late, files["csv"])
+    onsets = [int(line.split()[-1]) for line in lines[opening:] if line.startswith("SFIX")]
+    cleared = next(i for i in range(opening, len(lines)) if " passage_offset " in lines[i])
+    # The trial's first fixation is the one on the drift-check target, so its fifth is the fourth
+    # planned one, on "the". The passage is now cleared 100 ms into it.
+    lines[cleared] = f"MSG\t{onsets[4] + 100} passage_offset passage=00\n"
+    edited = tmp_path / "edited.asc"
+    edited.write_text("".join(lines), encoding="utf-8")
+    table = recipe.reading_measures(edited, files["csv"])
     rows = {(row["trial"], row["word_index"]): row for row in table.iter_rows(named=True)}
-    assert [rows[2, word]["skipped"] for word in range(3)] == [1, 1, 1]
-    assert rows[2, 4]["FFD"] == 247
-    assert all(
-        rows[1, word] == measures("monocular")[1, word] for word in range(len(DOCTOR.words))
-    )
+    # The fixation on "the" is cut short, and those that start after it, on "town" and "night.",
+    # are left out.
+    assert rows[2, 3]["TFT"] == 100
+    assert [rows[2, word]["TFC"] for word in range(len(RAIN.words))] == [1, 1, 0, 1, 1, 0, 0, 0]
+    assert all(rows[key] == measures("monocular")[key] for key in rows if key[0] != 2)
+
+
+# pymovements warns that the trial has no fixations and that its words count as never fixated.
+@pytest.mark.filterwarnings("ignore:aois dict contains trial keys without any matching fixations")
+def test_a_trial_stopped_before_its_passage_appeared_has_no_fixations(
+    recipe: ModuleType, files: dict[str, Path], measures: Callable[..., Rows], tmp_path: Path
+) -> None:
+    lines = files["monocular"].read_text(encoding="utf-8").splitlines(keepends=True)
+    # A session that stops at a passage's first frame leaves a trial without passage_onset.
+    last = max(i for i, line in enumerate(lines) if " passage_onset " in line)
+    edited = tmp_path / "edited.asc"
+    edited.write_text("".join(lines[:last] + lines[last + 1 :]), encoding="utf-8")
+    table = recipe.reading_measures(edited, files["csv"])
+    rows = {(row["trial"], row["word_index"]): row for row in table.iter_rows(named=True)}
+    assert [rows[3, word]["TFC"] for word in range(len(DOCTOR.words))] == [0] * len(DOCTOR.words)
+    assert all(rows[key] == measures("monocular")[key] for key in rows if key[0] != 3)
 
 
 @pytest.mark.parametrize(
@@ -636,13 +725,15 @@ def test_recipe_refuses_an_eye_or_spaces_that_it_cannot_use(
         ("TRIALID 01", "closes no trial"),
         ("TRIAL_RESULT -1", "has no TRIAL_RESULT, so the recording stops inside it"),
         ("TRIALID|TRIAL_RESULT", "holds no TRIALID message, so it has no trials"),
-        ("^[SE]FIX", "holds no fixation inside a trial"),
+        ("passage_onset", "only through EyeLinkMarkerSink"),
+        ("^[SE]FIX", "holds no fixation made while a passage was shown"),
     ],
     ids=[
         "trial not closed",
         "result without a trial",
         "recording stops inside a trial",
         "no trials",
+        "no passage markers",
         "no fixations",
     ],
 )

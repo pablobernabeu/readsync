@@ -40,6 +40,11 @@ SPACES = ("none", "split")
 # stops early, so the two messages bracket the trial's recording.
 _TRIALID = re.compile(r"TRIALID\s+(\S+)")
 _TRIAL_RESULT = re.compile(r"TRIAL_RESULT\s+(-?\d+)\s*")
+# EyeLinkMarkerSink writes "passage_onset" when the passage is drawn and
+# "passage_offset" when it is cleared. Recording starts about 200 ms before the
+# first, while the reader still looks at the drift-check target, and stops about
+# 100 ms after the second.
+_PASSAGE = re.compile(r"passage_(onset|offset)\s")
 # pymovements names the fixations that it reads from EFIX lines this way.
 _FIXATION = "fixation_eyelink"
 _CSV_COLUMNS = ("passage", "word", "text", "line", "x1", "y1", "x2", "y2")
@@ -54,9 +59,17 @@ def reading_measures(
     """Return pymovements' reading measures for every word of every trial.
 
     Each trial runs from a ``TRIALID`` message, which names its passage, to
-    the ``TRIAL_RESULT`` message that closes it. The fixations are the
-    tracker's own, each placed at the mean gaze of its samples and assigned
-    to the word box that contains it. Fixations outside a trial are left out.
+    the ``TRIAL_RESULT`` message that closes it. Its fixations are those that
+    start while the passage is shown, from the ``passage_onset`` message to
+    the ``passage_offset`` message, both of which
+    :class:`readsync.markers.EyeLinkMarkerSink` writes into the data file. A
+    fixation in progress when the passage appears, usually the one on the
+    drift-check target, is left out, and one in progress when the passage is
+    cleared ends there. A trial that stopped early has no ``passage_offset``,
+    and the data file does not record the stop, so its fixations run on to
+    the end of recording, about 100 ms later. The fixations are the tracker's
+    own, each placed at the mean gaze of its samples and assigned to the word
+    box that contains it.
 
     Parameters
     ----------
@@ -107,15 +120,20 @@ def reading_measures(
     ValueError
         For an unknown ``eye`` or ``spaces``, a binocular recording without
         ``eye``, an ``eye`` that was not recorded, trial messages that do not
-        pair up, a recording without fixations inside its trials, a CSV that
-        lacks readsync's columns or a passage, or one that gives a word two
-        different boxes.
+        pair up, a recording without ``passage_onset`` messages (from a
+        session run without ``EyeLinkMarkerSink``) or without fixations while
+        its passages were shown, a CSV that lacks readsync's columns or a
+        passage, or one that gives a word two different boxes.
     """
     if eye is not None and eye not in EYES:
         raise ValueError(f"eye must be 'left', 'right' or None, got {eye!r}")
     if spaces not in SPACES:
         raise ValueError(f"spaces must be 'none' or 'split', got {spaces!r}")
-    gaze = pm.gaze.from_asc(asc, events=True, messages=[r"^TRIALID\s", r"^TRIAL_RESULT\s"])
+    gaze = pm.gaze.from_asc(
+        asc,
+        events=True,
+        messages=[r"^TRIALID\s", r"^TRIAL_RESULT\s", r"^passage_(?:onset|offset)\s"],
+    )
     trials = _trials(gaze.messages)
     fixations = _in_trials(gaze.events.frame.filter(pl.col("name") == _FIXATION), trials)
     eye = _eye(fixations, eye)
@@ -179,27 +197,39 @@ def reading_measures(
 
 
 def _trials(messages: pl.DataFrame) -> pl.DataFrame:
-    """One row per trial: its number, passage, start, end and ``TRIAL_RESULT``."""
+    """One row per trial: its number, its passage, the time it opened, the
+    times its passage was shown and hidden, and its ``TRIAL_RESULT``."""
     rows: list[dict[str, object]] = []
     opened: tuple[str, float] | None = None
+    # The times of the open trial's first passage_onset and passage_offset.
+    display: dict[str, float] = {}
     for time, content in messages.iter_rows():
-        if match := _TRIALID.match(content):
+        if match := _PASSAGE.match(content):
+            if opened is not None:
+                display.setdefault(match[1], time)
+        elif match := _TRIALID.match(content):
             if opened is not None:
                 raise ValueError(
                     f"the trial of passage {opened[0]} that opened at {opened[1]:.0f} ms is not "
                     f"closed by a TRIAL_RESULT before the next TRIALID, at {time:.0f} ms"
                 )
             opened = (match[1], time)
+            display = {}
         elif match := _TRIAL_RESULT.fullmatch(content):
             if opened is None:
                 raise ValueError(f"the TRIAL_RESULT at {time:.0f} ms closes no trial")
-            passage, start = opened
             rows.append(
                 {
                     "trial": len(rows) + 1,
-                    "passage": passage,
-                    "start": start,
-                    "end": time,
+                    "passage": opened[0],
+                    "start": opened[1],
+                    # A trial that stopped before its passage appeared has no
+                    # passage_onset, so none of its fixations count. One that
+                    # stopped while the passage was shown has no
+                    # passage_offset, so its fixations count up to its
+                    # TRIAL_RESULT.
+                    "shown": display.get("onset"),
+                    "hidden": display.get("offset", time),
                     "trial_result": int(match[1]),
                 }
             )
@@ -213,22 +243,39 @@ def _trials(messages: pl.DataFrame) -> pl.DataFrame:
         )
     if not rows:
         raise ValueError("the recording holds no TRIALID message, so it has no trials")
-    return pl.DataFrame(rows)
+    if all(row["shown"] is None for row in rows):
+        raise ValueError(
+            "the recording holds no passage_onset message, so when each passage appeared is "
+            "unknown: readsync writes its markers into the data file only through "
+            "EyeLinkMarkerSink"
+        )
+    return pl.DataFrame(rows, schema_overrides={"shown": pl.Float64, "hidden": pl.Float64})
 
 
 def _in_trials(fixations: pl.DataFrame, trials: pl.DataFrame) -> pl.DataFrame:
-    """The fixations that start inside a trial, labelled with its number and passage."""
+    """The fixations that start while a trial's passage is shown, labelled with
+    the trial's number and passage, each ending by the time the passage is
+    cleared."""
     return (
         fixations.with_columns(pl.col("onset").cast(pl.Float64).alias("_onset"))
         .sort("_onset")
         .join_asof(
-            trials.select("trial", "passage", "start", "end"),
+            trials.select("trial", "passage", "start", "shown", "hidden"),
             left_on="_onset",
             right_on="start",
             strategy="backward",
         )
-        .filter(pl.col("_onset") <= pl.col("end"))
-        .drop("_onset", "start", "end")
+        # A fixation in progress when the passage appears began on the
+        # drift-check target, so it is left out. Shortened instead, it would
+        # still be the trial's first fixation and take the first pass from
+        # every word before the target. One in progress when the passage is
+        # cleared began on the text, so it is cut short at passage_offset.
+        .filter((pl.col("_onset") >= pl.col("shown")) & (pl.col("_onset") < pl.col("hidden")))
+        .with_columns(
+            offset=pl.min_horizontal("offset", pl.col("hidden").cast(fixations.schema["offset"]))
+        )
+        .with_columns(duration=pl.col("offset") - pl.col("onset"))
+        .drop("_onset", "start", "shown", "hidden")
     )
 
 
@@ -236,7 +283,7 @@ def _eye(fixations: pl.DataFrame, eye: str | None) -> str:
     """The eye to analyse, checked against the eyes whose fixations were recorded."""
     eyes = sorted(set(fixations["eye"].to_list()))
     if not eyes:
-        raise ValueError("the recording holds no fixation inside a trial")
+        raise ValueError("the recording holds no fixation made while a passage was shown")
     if eye is None:
         if len(eyes) > 1:
             raise ValueError(
