@@ -44,8 +44,9 @@ class Word:
     """A whitespace-delimited token with its character span in the source text.
 
     ``no_break_before`` is true when only no-break spaces separate the word
-    from the one before, as in "10 km" written with a no-break space, so the
-    layout keeps the two words on one line.
+    from the one before, as in "10 km" written with a no-break space. The
+    layout keeps a run of words joined this way on one line, unless the whole
+    run is longer than a line, in which case it wraps word by word.
     """
 
     text: str
@@ -66,7 +67,7 @@ class Region:
     the component, as free text agreed per study (the bundled controlled sets
     use ``vocabulary`` and ``decoding``). ``role`` is ``"target"``, the
     default, or ``"comparison"``, which marks a region matched to a target
-    region, and the stimulus loader refuses any other value.
+    region. The stimulus loader refuses any other role.
     """
 
     id: str

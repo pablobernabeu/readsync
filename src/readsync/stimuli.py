@@ -14,13 +14,14 @@ labelled with the component of reading it is designed to tap, and comprehension
 ``{"id", "text"}`` objects, or an object with a ``"passages"`` key, is also
 accepted, so plain passage lists load too.
 
-The loader checks the type of each value and checks the annotation against the
-text, so a malformed set is caught before a session starts. It refuses, for
-example, a null text, a word index of 1.9, a span that runs past the end of the
-passage, a duplicate or malformed identifier, a region role other than
-``target`` or ``comparison``, a question probing an unknown region, a per-word
-frequency entry naming a word other than the one at its index and a misspelt
-field name. Identifiers may not contain whitespace or ``=``, because they travel
+``load_stimulus_set`` checks the annotation against the text, so a malformed
+set is caught before a session starts. It refuses, for example, a null text, a
+word index of 1.9, a span that runs past the end of the passage and a duplicate
+or malformed identifier. It also refuses a region role other than ``target`` or
+``comparison``, a question probing an unknown region, a per-word frequency entry
+that names a word other than the one at its index and a misspelt field name.
+``load_passages`` reads only each item's ``id`` and ``text`` and checks those
+two. Identifiers may not contain whitespace or ``=``, because they travel
 verbatim in the ``key=value`` marker messages sent to the eye-tracker and the
 EEG stream. The text of each passage and question is put in Unicode NFC form, so
 an accented letter is one character, as a fixed-width layout counts it.
@@ -100,8 +101,8 @@ def _same_word(annotated: str, token: str) -> bool:
 
     Case, the Unicode normalisation form and leading or trailing punctuation
     are ignored, so ``the`` names ``The``, ``pan`` names ``pan.`` and a
-    decomposed ``café`` names a precomposed one. Tokens made only of
-    punctuation, such as an en dash and an em dash, must match exactly.
+    decomposed ``café`` names a precomposed one. A token made only of
+    punctuation must match exactly, so an en dash does not name an em dash.
     """
     a = _nfc(annotated).casefold()
     t = _nfc(token).casefold()
@@ -187,12 +188,14 @@ class StimulusSet:
         """Return the items one participant reads: one member of each pair, shuffled.
 
         Items that share a ``pair`` label are versions of one frame, and a
-        frame read twice primes the second reading. With each pair's members
-        ordered by condition, list ``list_number`` takes member
-        ``(k + list_number) mod m`` of the k-th pair in file order, where m is
-        the number of conditions. The conditions rotate across pairs and lists
-        as in a Latin square. Each list shows every frame once, its numbers of
-        items in each condition differ by at most one, and lists 0 to m - 1
+        frame read twice primes the second reading. Each pair's members are
+        sorted by condition label in Python's string order, so ``"high"``
+        comes before ``"low"`` and ``"long"`` before ``"short"``. Counting the
+        pairs from 0 in file order, list ``list_number`` takes member
+        ``(k + list_number) mod m`` of pair k, where m is the number of
+        conditions. The conditions rotate across pairs and lists as in a Latin
+        square. Each list shows every frame once, and the numbers of paired
+        items in each condition differ by at most one. Lists 0 to m - 1
         together show every member once. Items without a ``pair`` appear in
         every list.
 
@@ -295,9 +298,9 @@ def _check_fields(
     """
     for name in sorted(set(raw) - known):
         # A ratio of 0.8 catches a letter added or dropped, as in 'rol' for
-        # 'role', and, in names of five letters or more, a letter changed or
-        # two letters swapped, as in 'licence' or 'regoin'. Names a study
-        # might add, such as 'notes', 'title' or 'list', fall below it.
+        # 'role'. In names of five letters or more, it also catches a letter
+        # changed or two letters swapped, as in 'licence' or 'regoin'. Names a
+        # study might add, such as 'notes', 'title' or 'list', fall below it.
         guess = difflib.get_close_matches(name, sorted(known - set(raw)), n=1, cutoff=0.8)
         if guess:
             raise ValueError(f"{where}: unknown field {name!r}; did you mean {guess[0]!r}?")
@@ -345,9 +348,14 @@ def _items(data: Any) -> list[dict[str, Any]]:
 def _check_id(kind: str, value: object, passage_id: str) -> str:
     """Return an identifier as a string after checking it.
 
-    The identifier must be a JSON string or integer, and it may be neither
-    empty nor contain characters that would corrupt marker messages.
+    The identifier must be a string or an integer written without a decimal
+    point, and it may neither be empty nor contain characters that would
+    corrupt marker messages.
     """
+    # An id written as 3.0 is refused. Read as '3', it would rename the id
+    # '3.0' that 0.1.0 recorded. Read as '3.0', it would change whenever the
+    # column it came from gained or lost a missing cell, as pandas then writes
+    # 3.0 or 3.
     if isinstance(value, bool) or not isinstance(value, (str, int)):
         raise ValueError(
             f"item {passage_id!r}: {kind} id must be a string or an integer, got {value!r}"
@@ -530,7 +538,8 @@ def _parse_word_zipf(item: dict[str, Any], passage: Passage) -> dict[int, float]
     Each entry names one word of the passage by its integer ``index``, and any
     ``text`` it gives must name that word. Entries built with another
     tokenisation, or left from an earlier version of the text, would attach
-    frequencies to the wrong words, so they are refused. An entry with a null
+    frequencies to the wrong words, so an entry whose ``text`` names another
+    word is refused. An entry with a null
     ``zipf``, for a word missing from the frequency source, is checked but left
     out of the map.
     """

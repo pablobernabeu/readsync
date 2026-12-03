@@ -499,9 +499,10 @@ def build_length() -> dict[str, object]:
         if zs is None or zl is None:
             print(f"  drop {pair['pair']}: no frequency for {short_word}={zs} {long_word}={zl}")
             continue
-        # The Zipf values carry two decimals, and rounding the gap to two keeps
-        # a pair exactly ZIPF_MATCH apart, which float subtraction can put just
-        # above it.
+        # The Zipf values carry two decimals, so the gap is rounded to two
+        # decimals as well. Float subtraction can put a gap of exactly ZIPF_MATCH
+        # just above that limit, as 4.87 - 4.27 gives 0.6000000000000005, and
+        # such a pair meets the criterion.
         if round(abs(zs - zl), 2) > ZIPF_MATCH:
             print(f"  drop {pair['pair']}: zipf gap {abs(zs - zl):.2f} > {ZIPF_MATCH} "
                   f"({short_word}={zs}/{long_word}={zl})")
