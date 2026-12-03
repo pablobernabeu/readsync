@@ -8,9 +8,9 @@ The format is JSON with study metadata (name, language, licence, source, citatio
 and a design note) and a list of items. Each item has an ``id`` and ``text`` and
 may carry experimental annotation: a ``condition`` label, a ``pair`` label
 shared by the versions of one frame, a ``target`` word with its index and
-properties, per-word frequencies under ``words``, multi-word
-``regions``, each labelled with the component of reading it is built to load,
-and comprehension ``questions`` tied to those regions. A simpler file that holds only a list of
+properties, per-word frequencies under ``words``, multi-word ``regions``, each
+labelled with the component of reading it is designed to tap, and comprehension
+``questions`` tied to those regions. A simpler file that holds only a list of
 ``{"id", "text"}`` objects, or an object with a ``"passages"`` key, is also
 accepted, so plain passage lists load too.
 
@@ -115,17 +115,19 @@ class Question:
 class StimulusItem:
     """One reading item and its experimental annotation.
 
-    ``passage`` holds the text, words and interest-area geometry. ``condition`` is
-    the design cell, for example ``"high"`` or ``"low"`` frequency, or ``"short"``
-    or ``"long"``. ``target_index`` points at the manipulated word within
-    ``passage.words``. ``properties`` carries item-level detail such as the target
-    frequency and length, and the ``pair`` label shared by the versions of one
-    frame. ``word_zipf`` maps each word index to its Zipf
-    frequency where annotated. ``regions`` lists the annotated multi-word spans,
-    each typed by the layer of reading it loads, and ``questions`` the
-    comprehension checks tied to them. ``question_position`` is ``"after"`` by
-    default. With ``"before"``, the question text is also shown before the
-    passage, as in the information-seeking condition of the OneStop corpus. ``question`` and
+    ``passage`` holds the text and its words, from which
+    :func:`readsync.text.interest_areas` derives the word boxes for a layout.
+    ``condition`` is the design cell, for example ``"high"`` or ``"low"``
+    frequency, or ``"short"`` or ``"long"``. ``target_index`` points at the
+    manipulated word within ``passage.words``. ``properties`` carries item-level
+    detail such as the target frequency and length, and the ``pair`` label
+    shared by the versions of one frame. ``word_zipf`` maps each word index to
+    its Zipf frequency where annotated. ``regions`` lists the annotated
+    multi-word spans, each labelled with the component of reading it is
+    designed to tap, and ``questions`` the comprehension checks tied to them.
+    ``question_position`` is ``"after"`` by default. With ``"before"``, the
+    question text is also shown before the passage, as in the
+    information-seeking regime of the OneStop corpus. ``question`` and
     ``answer`` mirror the first question, for code that expects a single one.
     """
 

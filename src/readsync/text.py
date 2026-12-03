@@ -57,16 +57,16 @@ class Word:
 
 @dataclass(frozen=True)
 class Region:
-    """A contiguous span of words labelled with the component of reading it loads.
+    """A span of words labelled with the component of reading it is designed to tap.
 
     Reading designs manipulate multi-word regions as well as single words. A
-    region is built to load one component of reading, and a matched comparison
-    region controls for length and position. ``start`` and ``end`` are word
-    indices into the passage, with ``end`` exclusive. ``layer`` names the
-    component, as free text agreed per study (the bundled controlled sets use
-    ``vocabulary`` and ``decoding``). ``role`` is ``"target"``, the default, or
-    ``"comparison"``, which marks a region matched to a target region, and the
-    stimulus loader refuses any other value.
+    region is designed to tap one component of reading, and a matched
+    comparison region controls for length and position. ``start`` and ``end``
+    are word indices into the passage, with ``end`` exclusive. ``layer`` names
+    the component, as free text agreed per study (the bundled controlled sets
+    use ``vocabulary`` and ``decoding``). ``role`` is ``"target"``, the
+    default, or ``"comparison"``, which marks a region matched to a target
+    region, and the stimulus loader refuses any other value.
     """
 
     id: str
@@ -134,7 +134,7 @@ class FixedWidthLayout:
 
 @dataclass
 class Passage:
-    """A reading passage with derived words and interest areas."""
+    """A reading passage and the words derived from its text."""
 
     id: str
     text: str
