@@ -181,13 +181,14 @@ def test_a_log_cut_short_verifies_but_does_not_end_at_the_stored_head(
 def test_verify_reports_the_session_that_ends_the_log(
     session: _Session, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    # readsync 0.1.0 appended every session of a participant to one log, so
-    # a completed session can be followed by one that never finished.
+    # readsync 0.1.0 appended each session to the log it was given, without a
+    # session identifier or a status, so a session that ended can be followed
+    # by one that never finished.
     log = EventLog(tmp_path / "data" / "two.log", key=read_key_file(session.key_file))
     for event in (
-        {"type": "session_start", "participant": "p1", "session": None},
-        {"type": "session_end", "participant": "p1", "status": "completed"},
-        {"type": "session_start", "participant": "p2", "session": None},
+        {"type": "session_start", "participant": "p1"},
+        {"type": "session_end", "participant": "p1"},
+        {"type": "session_start", "participant": "p2"},
         {"type": "passage_onset", "t": 0.0, "passage": "a"},
     ):
         log.append(event)
@@ -196,7 +197,27 @@ def test_verify_reports_the_session_that_ends_the_log(
         "participant: p2",
         "session: none",
         "status: none (the log does not end with a session_end event, so the session did "
-        "not finish or the log was cut short)",
+        "not finish or the log lost its last records)",
+    ]
+
+
+def test_verify_says_that_a_log_from_0_1_0_records_no_status(
+    session: _Session, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    log = EventLog(tmp_path / "data" / "old.log", key=read_key_file(session.key_file))
+    for event in (
+        {"type": "session_start", "participant": "p1"},
+        {"type": "passage_onset", "t": 0.0, "passage": "a"},
+        {"type": "passage_offset", "t": 0.5, "passage": "a"},
+        {"type": "session_end", "participant": "p1"},
+    ):
+        log.append(event)
+    assert _verify(session, log=log.path) == 0
+    assert capsys.readouterr().out.splitlines()[3:] == [
+        "participant: p1",
+        "session: none",
+        "status: unknown (the session_end event that ends the log records no status, as in "
+        "a log from readsync 0.1.0)",
     ]
 
 

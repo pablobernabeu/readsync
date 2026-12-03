@@ -177,15 +177,22 @@ def _verified_before(n: int) -> str:
 
 
 def _status(events: list[dict[str, Any]]) -> str:
-    """The status in the ``session_end`` event that closes the log, or why
-    there is none."""
+    """The status in the ``session_end`` event that ends the log, or why the
+    log gives none."""
     last = events[-1] if events else {}
-    if last.get("type") == "session_end":
-        return str(last.get("status"))
-    return (
-        "none (the log does not end with a session_end event, so the session did not "
-        "finish or the log was cut short)"
-    )
+    if last.get("type") != "session_end":
+        return (
+            "none (the log does not end with a session_end event, so the session did not "
+            "finish or the log lost its last records)"
+        )
+    if last.get("status") is None:
+        # readsync 0.1.0 wrote session_end without a status, after an error as
+        # well as at the end of a session.
+        return (
+            "unknown (the session_end event that ends the log records no status, as in a "
+            "log from readsync 0.1.0)"
+        )
+    return str(last["status"])
 
 
 def _shown(value: object) -> str:
@@ -397,9 +404,9 @@ open.""",
         description="""\
 Decrypt every record of LOG and check the hash chain, without writing
 anything. Then print the number of records, the head (COUNT:HASH), the
-participant, the session and its status. A log cut short at its end still
-verifies, so give the head stored at the end of the session with --head to
-check that the log is complete.""",
+participant, the session and its status. A log that has lost its last
+records still verifies, so give the head stored at the end of the session
+with --head to check that the log is complete.""",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         allow_abbrev=False,
     )
