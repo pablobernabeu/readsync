@@ -42,7 +42,7 @@ import warnings
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from .text import Passage, Region
 
@@ -59,6 +59,8 @@ _ITEM_FIELDS = frozenset(
 )
 _REGION_FIELDS = frozenset({"id", "start", "end", "layer", "role"})
 _QUESTION_FIELDS = frozenset({"id", "text", "answer", "kind", "region"})
+_TARGET_FIELDS = frozenset({"word_index", "word", "zipf", "length"})
+_WORD_FIELDS = frozenset({"index", "text", "zipf"})
 
 
 def _strip_punctuation(token: str) -> str:
@@ -276,14 +278,20 @@ def _list(item: dict[str, Any], key: str, where: str) -> list[Any]:
 
 
 def _check_fields(
-    where: str, raw: dict[str, Any], known: frozenset[str], *, strict: bool
+    where: str,
+    raw: dict[str, Any],
+    known: frozenset[str],
+    *,
+    others: Literal["refuse", "warn", "keep"],
+    stacklevel: int = 3,
 ) -> None:
-    """Refuse, or warn about, fields that the format does not define.
+    """Refuse a misspelt field, and refuse, warn about or keep the other unknown fields.
 
     A misspelt field would be ignored and its default used in its place, so a
     near miss of a documented field that the object lacks is always refused.
-    Other unknown fields are refused where ``strict`` is set and otherwise
-    ignored with a warning, which points at the code that called the loader.
+    ``others`` says what happens to any other field that the format does not
+    define. A warning must point at the code that called the loader, so
+    ``stacklevel`` is 3 where the loader calls this function directly.
     """
     for name in sorted(set(raw) - known):
         # A ratio of 0.8 catches a letter added or dropped, as in 'rol' for
@@ -293,11 +301,12 @@ def _check_fields(
         guess = difflib.get_close_matches(name, sorted(known - set(raw)), n=1, cutoff=0.8)
         if guess:
             raise ValueError(f"{where}: unknown field {name!r}; did you mean {guess[0]!r}?")
-        if strict:
+        if others == "refuse":
             raise ValueError(
                 f"{where}: unknown field {name!r}; the fields are {', '.join(sorted(known))}"
             )
-        warnings.warn(f"{where}: ignoring unknown field {name!r}", stacklevel=3)
+        if others == "warn":
+            warnings.warn(f"{where}: ignoring unknown field {name!r}", stacklevel=stacklevel)
 
 
 def _items(data: Any) -> list[dict[str, Any]]:
@@ -365,7 +374,7 @@ def _parse_regions(item: dict[str, Any], passage: Passage) -> list[Region]:
         if not isinstance(raw, dict):
             raise ValueError(f"item {passage.id!r}: each region must be an object, got {raw!r}")
         _check_fields(
-            f"item {passage.id!r}: region {raw.get('id')!r}", raw, _REGION_FIELDS, strict=True
+            f"item {passage.id!r}: region {raw.get('id')!r}", raw, _REGION_FIELDS, others="refuse"
         )
         missing = sorted({"id", "start", "end", "layer"} - set(raw))
         if missing:
@@ -427,7 +436,7 @@ def _parse_questions(
     for index, raw in enumerate(raw_questions, start=1):
         if not isinstance(raw, dict):
             raise ValueError(f"{where}: question {index} must be an object, got {raw!r}")
-        _check_fields(f"{where}: question {index}", raw, _QUESTION_FIELDS, strict=True)
+        _check_fields(f"{where}: question {index}", raw, _QUESTION_FIELDS, others="refuse")
         if "text" not in raw:
             raise ValueError(f"{where}: question {index} has no 'text'")
         answer = raw.get("answer")
@@ -528,6 +537,11 @@ def _parse_word_zipf(item: dict[str, Any], passage: Passage) -> dict[int, float]
     for entry in entries:
         if not isinstance(entry, dict) or "index" not in entry:
             raise ValueError(f"{where}: each entry in 'words' must be an object with an 'index'")
+        # The message names no index, so Python's default filter shows it once per
+        # item, where a field added to every word would give one warning per word.
+        _check_fields(
+            f"{where}: an entry in 'words'", entry, _WORD_FIELDS, others="warn", stacklevel=4
+        )
         index = _integer(entry["index"], "word frequency index", where)
         if not 0 <= index < n:
             raise ValueError(
@@ -567,23 +581,25 @@ def load_stimulus_set(path: str | Path) -> StimulusSet:
     of an item that is null counts as missing, as does a null ``citation``,
     because a spreadsheet export writes null for an empty cell. Raises
     ``ValueError`` for a file that breaks the format, and warns with a
-    ``UserWarning`` about each unknown field of the set or of an item that it
-    ignores.
+    ``UserWarning`` about each unknown field of the set, of an item or of a
+    ``words`` entry that it ignores. Other fields of a ``target`` are kept among
+    the item's ``properties``.
     """
     data = json.loads(Path(path).read_text(encoding="utf-8"))
     meta = data if isinstance(data, dict) else {}
-    _check_fields("stimulus file", meta, _SET_FIELDS, strict=False)
+    _check_fields("stimulus file", meta, _SET_FIELDS, others="warn")
     items: list[StimulusItem] = []
     raw_items = _items(data)
     _check_passage_ids([Passage(id=str(item["id"]), text="") for item in raw_items])
     for item in raw_items:
         passage = Passage(id=str(item["id"]), text=_nfc(item["text"]))
-        _check_fields(f"item {passage.id!r}", item, _ITEM_FIELDS, strict=False)
+        _check_fields(f"item {passage.id!r}", item, _ITEM_FIELDS, others="warn")
         target = item.get("target")
         if target is None:
             target = {}
         elif not isinstance(target, dict):
             raise ValueError(f"item {passage.id!r}: 'target' must be an object, got {target!r}")
+        _check_fields(f"item {passage.id!r}: target", target, _TARGET_FIELDS, others="keep")
         properties = {k: v for k, v in target.items() if k != "word_index"}
         if "pair" in item:
             properties["pair"] = item["pair"]

@@ -6,6 +6,7 @@ import importlib.util
 import json
 import string
 import unicodedata
+import warnings
 from collections import Counter
 from pathlib import Path
 from types import ModuleType
@@ -564,6 +565,22 @@ def test_the_browser_demo_uses_the_bundled_frequency_set() -> None:
         ),
         ([{"id": "a", "text": "one two", "regions": ["r"]}], "each region must be an object"),
         ([{"id": "a", "text": "one two", "questions": ["Q?"]}], "question 1 must be an object"),
+        (
+            [{"id": "a", "text": "one two", "target": {"word_idx": 1, "word": "two"}}],
+            "target: unknown field 'word_idx'; did you mean 'word_index'",
+        ),
+        (
+            [{"id": "a", "text": "one two", "target": {"word_index": 1, "lenght": 3}}],
+            "target: unknown field 'lenght'; did you mean 'length'",
+        ),
+        (
+            [{"id": "a", "text": "one two", "words": [{"index": 1, "text": "two", "zpf": 4.0}]}],
+            "an entry in 'words': unknown field 'zpf'; did you mean 'zipf'",
+        ),
+        (
+            [{"id": "a", "text": "one two", "words": [{"index": 1, "txt": "one", "zipf": 4.0}]}],
+            "an entry in 'words': unknown field 'txt'; did you mean 'text'",
+        ),
         # A missing field or a value of the wrong shape is a ValueError too.
         (
             [{"id": "a", "text": "one two", "regions": [{"id": "r", "end": 2, "layer": "x"}]}],
@@ -644,6 +661,30 @@ def test_other_unknown_item_and_set_fields_load_with_a_warning(tmp_path: Path) -
     ]
     # The warning points at the caller, not at the loader's internals.
     assert all(w.filename == __file__ for w in caught)
+
+
+def test_an_unknown_field_in_a_words_entry_loads_with_a_warning(tmp_path: Path) -> None:
+    words = [
+        {"index": 0, "text": "one", "zipf": 5.0, "surprisal": 7.2},
+        {"index": 1, "text": "two", "zipf": 4.0, "surprisal": 3.1},
+    ]
+    path = tmp_path / "set.json"
+    path.write_text(json.dumps({"items": [{"id": "a", "text": "one two", "words": words}]}))
+    with pytest.warns(UserWarning) as caught:
+        stim = load_stimulus_set(path)
+    assert stim.items[0].word_zipf == {0: 5.0, 1: 4.0}
+    assert {str(w.message) for w in caught} == {
+        "item 'a': an entry in 'words': ignoring unknown field 'surprisal'"
+    }
+    assert all(w.filename == __file__ for w in caught)
+
+
+def test_other_target_fields_are_kept_as_properties(tmp_path: Path) -> None:
+    item = {"id": "a", "text": "one two", "target": {"word_index": 1, "syllables": 1}}
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        loaded = _set_of(tmp_path, [item]).items[0]
+    assert (loaded.target_index, loaded.properties) == (1, {"syllables": 1})
 
 
 def test_null_question_and_answer_mean_no_question(tmp_path: Path) -> None:
