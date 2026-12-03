@@ -8,10 +8,8 @@ browser demo on the same cases.
 
 from __future__ import annotations
 
-import csv
 import hashlib
 import importlib.util
-import json
 import math
 import platform
 import re
@@ -279,7 +277,7 @@ class _Capture:
         self._size = {cv2.CAP_PROP_FRAME_WIDTH: 640.0, cv2.CAP_PROP_FRAME_HEIGHT: 480.0}
         self._frame = np.zeros((480, 640, 3), np.uint8)
 
-    def isOpened(self) -> bool:  # noqa: N802 - the OpenCV name
+    def isOpened(self) -> bool:
         return True
 
     def set(self, prop: int, value: float) -> bool:
@@ -310,12 +308,22 @@ class _Estimator:
 
 def _run_main(
     demo: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> list[dict[str, str]]:
-    """Run the demo's ``main`` over one passage and return the exported CSV's rows.
+) -> list[dict[str, Any]]:
+    """Run the demo's ``main`` over one passage and return the events in its log.
 
-    Every key press is SPACE, so each calibration target takes one sample, the
-    calibration is accepted and the passage is shown for one frame.
+    The events are read from the log itself, since the CSV export may leave out
+    fields such as ``started_utc``. Every key press is SPACE, so each calibration
+    target takes one sample, the calibration is accepted and the passage is shown
+    for one frame.
     """
+    logs: list[EventLog] = []
+
+    class _Log(EventLog):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            super().__init__(*args, **kwargs)
+            logs.append(self)
+
+    monkeypatch.setattr(demo, "EventLog", _Log)
     monkeypatch.chdir(tmp_path)
     model = tmp_path / "face_landmarker.task"
     model.write_bytes(b"stand-in")
@@ -329,35 +337,34 @@ def _run_main(
         monkeypatch.setattr(demo.cv2, name, lambda *args: None)
     monkeypatch.setattr(demo.cv2, "waitKey", lambda delay: 32)
     demo.main()
-    (export,) = (tmp_path / "export").glob("*.csv")
-    with export.open(encoding="utf-8", newline="") as f:
-        return list(csv.DictReader(f))
+    (log,) = logs
+    return log.events()
 
 
 def test_each_calibration_records_the_cameras_resolution(
     demo: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    rows = _run_main(demo, monkeypatch, tmp_path)
-    assert [r["type"] for r in rows if r["type"] in ("calibration", "session_end")] == [
+    events = _run_main(demo, monkeypatch, tmp_path)
+    assert [e["type"] for e in events if e["type"] in ("calibration", "session_end")] == [
         "calibration",
         "session_end",
     ]
-    (calibration,) = [r for r in rows if r["type"] == "calibration"]
+    (calibration,) = [e for e in events if e["type"] == "calibration"]
     assert calibration["camera"] == "640x480"
 
 
 def test_the_session_start_records_the_software_and_materials(
     demo: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    rows = _run_main(demo, monkeypatch, tmp_path)
-    (start,) = [r for r in rows if r["type"] == "session_start"]
-    assert json.loads(start["software"]) == {
+    events = _run_main(demo, monkeypatch, tmp_path)
+    (start,) = [e for e in events if e["type"] == "session_start"]
+    assert start["software"] == {
         "readsync": __version__,
         "python": platform.python_version(),
         "platform": platform.platform(),
     }
     assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", start["started_utc"])
-    assert json.loads(start["layout"]) == asdict(demo.LAYOUT)
-    assert json.loads(start["passages_sha256"]) == {
+    assert start["layout"] == asdict(demo.LAYOUT)
+    assert start["passages_sha256"] == {
         "p1": hashlib.sha256(_TEXT.encode("utf-8")).hexdigest()
     }
