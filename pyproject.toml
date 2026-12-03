@@ -36,7 +36,10 @@ dependencies = [
 
 [project.optional-dependencies]
 # Stimulus presentation on a screen. PsychoPy is large and platform-sensitive, so it
-# is opt-in. The headless presenter needs none of it.
+# is opt-in. The headless presenter needs none of it. Each PsychoPy release states
+# the Python versions it supports, and pip refuses this extra on other versions.
+# A Python version marker here would let the extra install without PsychoPy, and
+# the presenter would then fail only when it opens its window.
 present = ["psychopy>=2024.1"]
 # The EyeLink backend. SR Research publishes pylink on PyPI under a proprietary
 # licence that permits educational and non-commercial use.
