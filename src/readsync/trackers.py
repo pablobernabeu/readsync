@@ -379,6 +379,9 @@ class EyeLinkTracker:
         self._link: Any = None
         self._missing: float = _MISSING_DATA
         self._data_file_open = False
+        # Whether calibration, a trial or recording has begun, after which the
+        # data file holds more than its configuration and close() fetches it.
+        self._data_file_used = False
         self._graphics_open = False
         self._trials = 0
         self.last_calibration_message: str | None = None
@@ -489,6 +492,7 @@ class EyeLinkTracker:
             else:
                 self._pylink.openGraphics(self.screen_size)
             self._graphics_open = True
+        self._data_file_used = True
         self._link.doTrackerSetup()
         # The Host PC reports the last calibration or validation outcome as a
         # text message. Keeping it lets the session log it and the per-session
@@ -553,6 +557,7 @@ class EyeLinkTracker:
         error = self._link.startRecording(1, 1, 1, 1)
         if error:
             raise RuntimeError(f"EyeLink startRecording failed with code {error}")
+        self._data_file_used = True
         self._pylink.beginRealTimeMode(100)
         # Let a few samples arrive before the passage is drawn.
         self._pylink.pumpDelay(100)
@@ -604,6 +609,7 @@ class EyeLinkTracker:
         :func:`readsync.dataviewer.ias_file_name`).
         """
         self._trials += 1
+        self._data_file_used = True
         ias_file = None
         if self.interest_area_files:
             # connect() refuses names that an earlier session used.
@@ -673,7 +679,11 @@ class EyeLinkTracker:
     def close(self) -> None:
         """Close and fetch the data file, then release the link and the graphics.
 
-        Even when the transfer fails, the link is closed and the calibration
+        The data file is fetched once calibration, a trial or recording has
+        begun. A data file that holds only its configuration, after a refused
+        setting or calibration graphics that failed to open, stays on the Host
+        PC, so that the session can be run again under the same names. Even
+        when the transfer fails, the link is closed and the calibration
         graphics are released. The error still propagates, and the data file
         stays on the Host PC under ``edf_name``. In dummy mode no file is
         fetched. Closing a tracker that is not connected does nothing.
@@ -689,7 +699,7 @@ class EyeLinkTracker:
             if self._data_file_open:
                 self._data_file_open = False
                 link.closeDataFile()
-                if not self.dummy:
+                if not self.dummy and self._data_file_used:
                     link.receiveDataFile(self.edf_name, self.receive_to or self.edf_name)
         finally:
             try:

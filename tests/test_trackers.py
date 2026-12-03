@@ -133,6 +133,9 @@ class _Link(_FakeLink):
     def getCalibrationMessage(self) -> str:
         return self.calibration_message
 
+    def doTrackerSetup(self) -> None:
+        self.calls.append("doTrackerSetup")
+
     def openDataFile(self, name: str) -> int:
         self.calls.append(f"openDataFile {name}")
         return self.open_result
@@ -180,6 +183,7 @@ class _Pylink:
     def __init__(self, link: _Link) -> None:
         self.link = link
         self.addresses: list[str | None] = []
+        self.graphics_error: Exception | None = None
 
     def EyeLink(self, address: str | None) -> _Link:
         self.addresses.append(address)
@@ -196,6 +200,11 @@ class _Pylink:
 
     def endRealTimeMode(self) -> None:
         self.link.calls.append("endRealTimeMode")
+
+    def openGraphics(self, size: tuple[int, int]) -> None:
+        if self.graphics_error is not None:
+            raise self.graphics_error
+        self.link.calls.append("openGraphics")
 
     def closeGraphics(self) -> None:
         self.link.calls.append("closeGraphics")
@@ -367,6 +376,7 @@ def test_eyelink_close_fetches_the_data_file_and_releases_the_link(
     link = _Link()
     tracker = EyeLinkTracker(edf_name="s01", receive_to=str(local), dummy=dummy)
     _connect(monkeypatch, tracker, link)
+    tracker.begin_trial("p1", [])
     tracker._graphics_open = True
     link.calls.clear()
     tracker.close()
@@ -382,6 +392,7 @@ def test_eyelink_close_releases_the_link_and_graphics_when_the_transfer_fails(
     link.transfer_error = RuntimeError("file transfer failed")
     tracker = EyeLinkTracker(edf_name="s01", receive_to=str(tmp_path / "s01.edf"))
     _connect(monkeypatch, tracker, link)
+    tracker.begin_trial("p1", [])
     tracker._graphics_open = True
     with pytest.raises(RuntimeError, match="file transfer failed"):
         tracker.close()
@@ -390,6 +401,44 @@ def test_eyelink_close_releases_the_link_and_graphics_when_the_transfer_fails(
     calls = list(link.calls)
     tracker.close()  # a second close does nothing
     assert link.calls == calls
+
+
+@pytest.mark.parametrize("failure", ["refused setting", "graphics"])
+def test_close_leaves_a_data_file_that_holds_only_its_configuration(
+    failure: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    link = _Link()
+    tracker = EyeLinkTracker(edf_name="s01", receive_to=str(tmp_path / "s01.edf"))
+    if failure == "refused setting":
+        link.command_results["sample_rate 1000"] = -3
+        with pytest.raises(RuntimeError, match="refused 'sample_rate 1000'"):
+            _connect(monkeypatch, tracker, link)
+    else:
+        pylink = _connect(monkeypatch, tracker, link)
+        # pylink's built-in graphics need SDL2 libraries that its wheels lack.
+        pylink.graphics_error = ImportError("libSDL2_gfx-1.0.so.0: cannot open shared object")
+        with pytest.raises(ImportError, match="SDL2"):
+            tracker.calibrate()
+    tracker.close()
+    # Fetched, the file would make connect() refuse to run the session again.
+    assert "closeDataFile" in link.calls
+    assert not any(call.startswith("receiveDataFile") for call in link.calls)
+
+
+@pytest.mark.parametrize("use", ["calibration", "recording"])
+def test_close_fetches_a_data_file_used_without_a_trial(
+    use: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    link = _Link()
+    tracker = EyeLinkTracker(edf_name="s01", receive_to=str(tmp_path / "s01.edf"))
+    _connect(monkeypatch, tracker, link)
+    if use == "calibration":
+        tracker.calibrate()
+    else:
+        tracker.start_recording()
+        tracker.stop_recording()
+    tracker.close()
+    assert f"receiveDataFile s01.edf {tmp_path / 's01.edf'}" in link.calls
 
 
 def test_eyelink_trial_messages_and_interest_area_file(tmp_path: Path) -> None:
