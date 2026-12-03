@@ -85,12 +85,33 @@ def test_a_no_break_run_longer_than_a_line_still_wraps() -> None:
 
 
 @pytest.mark.parametrize(
+    ("text", "max_chars", "rows"),
+    [
+        ("abcd 1\u00a0km", 8, [0, 1, 1]),  # the run needs one cell more than is left
+        ("abcde 10\u00a0000\u00a0km", 12, [0, 1, 1, 1]),  # a run of three words
+        ("ab abcd\u00a0efgh", 9, [0, 1, 1]),  # a run exactly one line long
+        ("ab aaaa\u00a0bbbb\u00a0cccc", 9, [0, 0, 1, 1]),  # longer than a line, starting mid-line
+    ],
+)
+def test_no_break_runs_at_the_limits_of_a_line(text: str, max_chars: int, rows: list[int]) -> None:
+    assert _rows(text, max_chars) == rows
+
+
+def test_figure_and_narrow_no_break_spaces_join_words() -> None:
+    words = tokenise("10\u2007000 and 10\u202fkm")
+    assert [w.no_break_before for w in words] == [False, True, False, False, True]
+
+
+@pytest.mark.parametrize(
     ("text", "code_point"),
     [
         ("Le cafe\u0301 noir", "U+0301"),  # a combining acute accent, as in NFD text
         ("co\u00adoperate", "U+00AD"),  # a soft hyphen
         ("a\u200bb", "U+200B"),  # a zero-width space
         ("日本", "U+65E5"),  # a wide character
+        ("\uff21\uff22", "U+FF21"),  # a fullwidth letter
+        ("a\ue000b", "U+E000"),  # a private-use character
+        ("a\x07b", "U+0007"),  # a control character
     ],
 )
 def test_characters_that_do_not_take_one_cell_are_refused(text: str, code_point: str) -> None:
@@ -121,7 +142,10 @@ def test_regions_at_returns_every_region_containing_the_word() -> None:
 def test_region_at_is_deprecated_because_it_returns_only_the_first_region() -> None:
     sentence = Region(id="s1", start=0, end=6, layer="syntax")
     target = Region(id="t1", start=2, end=3, layer="vocabulary")
-    with pytest.warns(DeprecationWarning, match="regions_at"):
+    with pytest.warns(DeprecationWarning, match="regions_at") as caught:
         assert region_at([sentence, target], 2) == sentence
+    # Python's default filters show a DeprecationWarning only when it is
+    # attributed to the code that called the function.
+    assert caught[0].filename == __file__
     with pytest.warns(DeprecationWarning):
         assert region_at([target], 4) is None
