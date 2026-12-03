@@ -57,9 +57,11 @@ Homepage = "https://github.com/pablobernabeu/readsync"
 Repository = "https://github.com/pablobernabeu/readsync"
 Issues = "https://github.com/pablobernabeu/readsync/issues"
 
-# The version is defined once, in the package, and CITATION.cff must match it.
+# The version is defined once, in src/readsync/_version.py. Between releases it
+# ends in .devN, and CITATION.cff gives the last release. At a release, both give
+# the released version.
 [tool.hatch.version]
-path = "src/readsync/__init__.py"
+path = "src/readsync/_version.py"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/readsync"]
