@@ -1,11 +1,11 @@
-# Lint, type-check and test the Python package on Linux and Windows, and test the
-# browser demo's gaze maths. The tests install the eyelink and lsl extras.
-# SR Research's pylink runs the EyeLink backend's calls in its dummy mode, and its
-# licence permits educational and non-commercial use. pylsl's wheels for Linux
-# and Windows bundle liblsl, so markers pass through a real Lab Streaming Layer
-# outlet to an inlet on the runner. Each action is pinned to the commit of a
-# release, which a moved tag cannot change, and the comment beside it names the
-# release.
+# Lint, type-check and test the Python package on Linux and Windows, build and
+# test its distributions, and test the browser demo's gaze maths. The tests
+# install the eyelink and lsl extras. SR Research's pylink runs the EyeLink
+# backend's calls in its dummy mode, and its licence permits educational and
+# non-commercial use. pylsl's wheels for Linux and Windows bundle liblsl, so
+# markers pass through a real Lab Streaming Layer outlet to an inlet on the
+# runner. Each action is pinned to the commit of a release, which a moved tag
+# cannot change, and the comment beside it names the release.
 name: CI
 
 on:
@@ -65,3 +65,42 @@ jobs:
       - name: Test the browser gaze pipeline
         run: node --test
         working-directory: web-demo
+
+  # Build the distributions and run the sdist's tests against the installed wheel,
+  # so that a module or data file missing from either fails here, not after a
+  # release. The build runs beside files that a session writes into the working
+  # tree and assets that the browser demo fetches, none of which the sdist may hold.
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Leave a session's files and the demo's fetched assets in the checkout
+        run: |
+          touch readsync.edf readsync_001.ias readsync.asc
+          mkdir -p web-demo/public/vendor web-demo/public/models
+          touch web-demo/public/vendor/vision_bundle.mjs
+          touch web-demo/public/models/face_landmarker.task
+      - name: Build and check
+        run: |
+          python -m pip install build==1.6.1 twine==7.0.0
+          python -m build
+          python -m twine check --strict dist/*
+          contents="$(tar -tzf dist/*.tar.gz)"
+          if grep -E '\.(edf|ias|asc|task)$|/vendor/' <<< "$contents"; then
+            echo "::error::The sdist holds a session's files or the demo's fetched assets."
+            exit 1
+          fi
+      - name: Run the sdist's tests against the installed wheel
+        run: |
+          python -m venv "$RUNNER_TEMP/wheel-env"
+          "$RUNNER_TEMP/wheel-env/bin/python" -m pip install "$(ls dist/*.whl)[dev]"
+          mkdir "$RUNNER_TEMP/sdist"
+          tar -xzf dist/*.tar.gz -C "$RUNNER_TEMP/sdist" --strip-components=1
+          cd "$RUNNER_TEMP/sdist"
+          "$RUNNER_TEMP/wheel-env/bin/python" -m pytest -p no:cacheprovider
