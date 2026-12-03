@@ -311,9 +311,16 @@ def test_a_log_from_0_1_0_that_holds_two_sessions_is_still_reported() -> None:
             session_quality(joined)
 
 
-def test_without_a_rate_the_loss_is_measured_against_the_frames_polled() -> None:
-    # Ten frames, on every other one of which the tracker had a new sample.
-    events = [
+_EYELINK = {"backend": "eyelink", "sample_rate": 1000}
+
+
+def _framed_session(tracker: dict[str, object] | None) -> list[dict[str, object]]:
+    """A session that records ``tracker``, with a new sample on every other of ten frames."""
+    start: dict[str, object] = {"type": "session_start", "participant": "p"}
+    if tracker is not None:
+        start["tracker"] = tracker
+    return [
+        start,
         {"type": "passage_onset", "t": 0.0, "passage": "p1"},
         *[
             {"type": "gaze", "t": i / 60, "tracker_t": i / 60, "x": 1.0, "y": 1.0, "valid": True}
@@ -322,6 +329,10 @@ def test_without_a_rate_the_loss_is_measured_against_the_frames_polled() -> None
         {"type": "passage_offset", "t": 9 / 60, "passage": "p1", "frames": 10,
          "dropped_frames": 1},
     ]
+
+
+def test_without_a_rate_the_loss_is_measured_against_the_frames_polled() -> None:
+    events = _framed_session(_EYELINK)
     report = session_quality(events)
     passage = report.passages[0]
     assert (passage.n_frames, passage.dropped_frames) == (10, 1)
@@ -329,6 +340,28 @@ def test_without_a_rate_the_loss_is_measured_against_the_frames_polled() -> None
     # A rate, where given, decides the samples expected.
     by_rate = session_quality(events, expected_rate_hz=30)
     assert by_rate.passages[0].sample_loss == pytest.approx(1 - 5 / 5.5, abs=1e-4)
+    assert by_rate.sample_loss == pytest.approx(1 - 5 / 5.5, abs=1e-4)
+
+
+@pytest.mark.parametrize(
+    ("tracker", "loss"),
+    [
+        (_EYELINK, 0.5),
+        ({"backend": "null", "synthetic": True}, 0.5),
+        ({"backend": "webcam", "max_rate_hz": 30.0}, None),
+        (None, None),
+    ],
+    ids=["eyelink", "null", "webcam", "no tracker entry"],
+)
+def test_without_a_rate_only_trackers_as_fast_as_the_display_expect_a_sample_per_frame(
+    tracker: dict[str, object] | None, loss: float | None
+) -> None:
+    # A webcam that delivers 30 samples a second has a new sample on every
+    # other frame of a 60 Hz display without losing any.
+    report = session_quality(_framed_session(tracker))
+    assert report.passages[0].n_frames == 10
+    assert report.passages[0].sample_loss == report.sample_loss == loss
+    by_rate = session_quality(_framed_session(tracker), expected_rate_hz=30)
     assert by_rate.sample_loss == pytest.approx(1 - 5 / 5.5, abs=1e-4)
 
 
@@ -342,6 +375,10 @@ class _LosingTracker(NullTracker):
     def poll(self, t: float) -> GazeSample | None:
         self._polls += 1
         return super().poll(t) if self._polls % 2 else None
+
+    def describe(self) -> dict[str, object]:
+        """Record the tracker as a NullTracker, which has a new sample on every frame."""
+        return {"backend": "null", "synthetic": True}
 
 
 def test_a_recorded_session_reports_its_loss_without_a_rate(tmp_path: Path) -> None:
@@ -377,6 +414,7 @@ def test_a_log_without_frame_counts_still_gives_a_report() -> None:
 
 def test_without_a_rate_a_passage_cut_short_is_left_out_of_the_session_loss() -> None:
     events = [
+        {"type": "session_start", "participant": "p", "tracker": _EYELINK},
         {"type": "passage_onset", "t": 0.0, "passage": "p1"},
         {"type": "gaze", "t": 0.0, "tracker_t": 0.0, "x": 1.0, "y": 1.0, "valid": True},
         {"type": "passage_offset", "t": 0.05, "passage": "p1", "frames": 4},

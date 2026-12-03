@@ -40,18 +40,19 @@ class PassageQuality:
     the figures that follow. ``observed_rate_hz`` is the number of intervals
     between new samples over the duration, and ``sample_loss`` is the share of
     the expected samples that did not arrive as new samples. Samples are
-    expected at ``expected_rate_hz`` where it is given, and otherwise one per
-    frame, where the log records the frames. Without either, ``sample_loss``
-    is ``None``. ``largest_gap`` is the longest stretch without a new sample,
-    including the stretches from the onset to the first sample and from the
-    last new sample to the offset. ``invalid_proportion`` is the share of the
-    polled samples marked invalid. ``complete`` is false for a passage whose
-    offset never arrived, after a crash or an abort, and its figures then run
-    to the last sample recorded. ``n_frames`` is the number of frames in the
-    passage, on each of which the tracker was polled once, and
-    ``dropped_frames`` is the number of frames the presenter reported dropped.
-    Each is ``None`` where the log does not record it, as in older logs and
-    for a passage whose offset never arrived.
+    expected at ``expected_rate_hz`` where it is given. Without it, they are
+    expected one per frame for an EyeLink or a ``NullTracker`` only, since
+    those deliver a new sample on every frame, and only where the log records
+    the frames. Otherwise ``sample_loss`` is ``None``. ``largest_gap`` is the
+    longest stretch without a new sample, including the stretches from the
+    onset to the first sample and from the last new sample to the offset.
+    ``invalid_proportion`` is the share of the polled samples marked invalid.
+    ``complete`` is false for a passage whose offset never arrived, after a
+    crash or an abort, and its figures then run to the last sample recorded.
+    ``n_frames`` is the number of frames in the passage, on each of which the
+    tracker was polled once, and ``dropped_frames`` is the number of frames
+    the presenter reported dropped. Each is ``None`` where the log does not
+    record it, as in older logs and for a passage whose offset never arrived.
     """
 
     passage: str
@@ -79,12 +80,12 @@ class QualityReport:
     over the recorded passages, and ``sample_loss`` is the share of the samples
     expected over those passages that did not arrive as new samples, with the
     samples expected as in :class:`PassageQuality`. Without
-    ``expected_rate_hz``, it leaves out a passage whose offset never arrived,
-    because that passage's frames are unknown. Because the session polls once
-    per display frame, this measures the polled stream, while the tracker's
-    data file holds the full-rate record. ``calibration`` and ``drift_errors``
-    collect the logged tracker checks, and ``n_responses`` and ``n_correct``
-    summarise the comprehension record.
+    ``expected_rate_hz``, it covers only the passages with a ``sample_loss``
+    of their own, so a passage whose offset never arrived is left out.
+    Because the session polls once per display frame, this measures the
+    polled stream, while the tracker's data file holds the full-rate record.
+    ``calibration`` and ``drift_errors`` collect the logged tracker checks,
+    and ``n_responses`` and ``n_correct`` summarise the comprehension record.
     """
 
     participant: str | None
@@ -104,6 +105,12 @@ class QualityReport:
     n_responses: int
     n_correct: int
     passages: list[PassageQuality]
+
+
+# The backends, as ``describe`` records them in ``session_start``, of the
+# trackers that deliver samples at least as fast as a display refreshes.
+# Without a rate, only their passages expect one new sample per frame.
+_PER_FRAME_BACKENDS = ("eyelink", "null")
 
 
 def _expected_samples(duration: float, rate_hz: float) -> float:
@@ -141,6 +148,7 @@ def _passage_quality(
     expected_rate_hz: float | None,
     frames: int | None = None,
     dropped_frames: int | None = None,
+    sample_per_frame: bool = False,
 ) -> PassageQuality:
     times = [float(e["t"]) for e in gaze]
     end = offset if offset is not None else (times[-1] if times else onset)
@@ -161,7 +169,7 @@ def _passage_quality(
     loss = None
     if expected_rate_hz is not None:
         loss = max(0.0, 1.0 - len(new) / _expected_samples(duration, expected_rate_hz))
-    elif frames is not None:
+    elif frames is not None and sample_per_frame:
         loss = 1.0 - len(new) / frames
     return PassageQuality(
         passage=passage,
@@ -201,14 +209,16 @@ def session_quality(
     whole.
 
     The samples expected in a passage come from ``expected_rate_hz`` when it
-    is given, and otherwise from the frames recorded with the passage's
-    offset, one sample per frame, since the session polls the tracker once per
-    frame. The frames suit a tracker that delivers samples at least as fast as
-    the display refreshes, such as an EyeLink. For a slower tracker, such as a
-    ``WebcamTracker`` limited by ``max_rate_hz`` or by its camera, pass
-    ``expected_rate_hz``, or the frames without a new sample count as lost.
-    Logs that do not record the frames need ``expected_rate_hz`` for a loss
-    figure.
+    is given. Without it, they come from the frames recorded with the
+    passage's offset, one sample per frame, since the session polls the
+    tracker once per frame. The frames are used only when ``session_start``
+    gives the tracker's backend as ``eyelink`` or ``null``, which
+    ``EyeLinkTracker`` and ``NullTracker`` record. Those trackers deliver
+    samples at least as fast as a display refreshes. On a slower tracker,
+    such as a ``WebcamTracker``, the frames without a new sample would count
+    as lost. For any other tracker, for a log that records no tracker and for
+    a log that records no frames, ``sample_loss`` is ``None`` unless
+    ``expected_rate_hz`` is given.
 
     ``expected_rate_hz`` must be a positive rate when given. Pass the lower of
     the display's refresh rate and the rate at which the tracker delivers new
@@ -236,6 +246,7 @@ def session_quality(
     onset = 0.0
     gaze: list[dict[str, Any]] = []
     started = False
+    sample_per_frame = False
     for event in events:
         kind = event.get("type")
         if kind == "session_start":
@@ -257,6 +268,10 @@ def session_quality(
             session = event.get("session")
             planned = event.get("planned")
             n_planned = len(planned) if isinstance(planned, list) else None
+            tracker = event.get("tracker")
+            sample_per_frame = (
+                isinstance(tracker, dict) and tracker.get("backend") in _PER_FRAME_BACKENDS
+            )
         elif kind == "session_end":
             status = event.get("status")
         elif kind == "calibration":
@@ -288,6 +303,7 @@ def session_quality(
                     expected_rate_hz=expected_rate_hz,
                     frames=int(frames) if frames is not None else None,
                     dropped_frames=int(dropped) if dropped is not None else None,
+                    sample_per_frame=sample_per_frame,
                 )
             )
             current, gaze = None, []
@@ -313,10 +329,14 @@ def session_quality(
         expected = sum(_expected_samples(p.duration, expected_rate_hz) for p in passages)
         loss = max(0.0, 1.0 - n_new / expected)
     elif expected_rate_hz is None:
-        # A passage whose offset never arrived has no frame count, so, without
-        # a rate, its expected samples are unknown and it is left out.
+        # Without a rate, only the passages whose own loss used their frames
+        # have known expected samples. That leaves out a passage whose offset
+        # never arrived and the passages of any tracker other than the
+        # EyeLink and the NullTracker.
         framed = [
-            (p.n_samples - p.n_stale, p.n_frames) for p in passages if p.n_frames is not None
+            (p.n_samples - p.n_stale, p.n_frames)
+            for p in passages
+            if p.n_frames is not None and p.sample_loss is not None
         ]
         if framed:
             loss = 1.0 - sum(received for received, _ in framed) / sum(n for _, n in framed)
@@ -353,6 +373,13 @@ def log_quality(
     log: EventLog, *, expected_rate_hz: float | None = None
 ) -> QualityReport:
     """Decrypt and verify ``log``, then compute its quality report.
+
+    Without ``expected_rate_hz``, the loss is measured against the frames
+    polled, one sample per frame, for an EyeLink or a ``NullTracker`` only,
+    since those deliver a new sample on every frame. Any other tracker, such
+    as a ``WebcamTracker``, needs ``expected_rate_hz`` for a loss figure, as
+    does a log that records no frames. :func:`session_quality` says which rate
+    to pass.
 
     Raises the same errors as :func:`readsync.export.log_to_csv` if the log
     fails verification.
