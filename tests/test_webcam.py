@@ -7,7 +7,11 @@ angular-error helpers are pure maths and are checked against known values.
 
 from __future__ import annotations
 
+import importlib.util
+import json
 import math
+import sys
+from pathlib import Path
 
 import pytest
 
@@ -587,3 +591,50 @@ def test_an_off_screen_estimate_is_clamped_and_marked_invalid() -> None:
     sample = tracker.poll(0.0)
     assert sample is not None and not sample.valid
     assert sample.x == pytest.approx(999)
+
+
+def _first_difference(a: object, b: object, where: str = "") -> str | None:
+    """The path to the first value that differs, with floats equal to within rounding."""
+    if isinstance(a, dict) and isinstance(b, dict):
+        if a.keys() != b.keys():
+            return where or "the top-level keys"
+        for key in a:
+            found = _first_difference(a[key], b[key], f"{where}.{key}" if where else key)
+            if found is not None:
+                return found
+        return None
+    if isinstance(a, list) and isinstance(b, list):
+        if len(a) != len(b):
+            return where
+        for i, (x, y) in enumerate(zip(a, b, strict=True)):
+            found = _first_difference(x, y, f"{where}[{i}]")
+            if found is not None:
+                return found
+        return None
+    if isinstance(a, float) and isinstance(b, float):
+        return None if math.isclose(a, b, rel_tol=1e-12, abs_tol=1e-15) else where
+    return None if a == b else where
+
+
+def test_the_browser_parity_fixture_matches_the_python_code(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The Node tests hold the browser port to this committed fixture, so it must
+    # still be what the Python code produces. Floats are compared to within
+    # rounding because sum() became compensated in Python 3.12, which moves the
+    # last digit of some values on 3.10 and 3.11.
+    folder = Path(__file__).resolve().parent.parent / "web-demo" / "test"
+    spec = importlib.util.spec_from_file_location(
+        "make_parity_fixture", folder / "make_parity_fixture.py"
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    monkeypatch.setattr(sys, "path", list(sys.path))  # the generator prepends src/
+    spec.loader.exec_module(module)
+    fresh = json.loads(json.dumps(module.build()))
+    committed = json.loads((folder / "fixtures" / "parity.json").read_text(encoding="utf-8"))
+    difference = _first_difference(fresh, committed)
+    assert difference is None, (
+        f"web-demo/test/fixtures/parity.json differs from the Python code at {difference}; "
+        "regenerate it with python web-demo/test/make_parity_fixture.py"
+    )

@@ -13,6 +13,9 @@ Regenerate after any deliberate change to the gaze maths, on either side:
 
     python test/make_parity_fixture.py
 
+A test in tests/test_webcam.py builds the fixture afresh and compares it with
+the committed file, so the Python suite fails until the fixture is regenerated.
+
 The fixture is deterministic (a fixed linear congruential sequence stands in
 for random numbers), so regeneration is reproducible.
 """
