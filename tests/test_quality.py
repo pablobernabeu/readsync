@@ -312,6 +312,8 @@ def test_a_log_from_0_1_0_that_holds_two_sessions_is_still_reported() -> None:
 
 
 _EYELINK = {"backend": "eyelink", "sample_rate": 1000}
+# What NullTracker.describe records, which marks a tracker with a new sample on every frame.
+_NULL_TRACKER = {"backend": "null", "synthetic": True}
 
 
 def _framed_session(tracker: dict[str, object] | None) -> list[dict[str, object]]:
@@ -347,7 +349,7 @@ def test_without_a_rate_the_loss_is_measured_against_the_frames_polled() -> None
     ("tracker", "loss"),
     [
         (_EYELINK, 0.5),
-        ({"backend": "null", "synthetic": True}, 0.5),
+        (_NULL_TRACKER, 0.5),
         ({"backend": "webcam", "max_rate_hz": 30.0}, None),
         (None, None),
     ],
@@ -378,7 +380,7 @@ class _LosingTracker(NullTracker):
 
     def describe(self) -> dict[str, object]:
         """Record the tracker as a NullTracker, which has a new sample on every frame."""
-        return {"backend": "null", "synthetic": True}
+        return _NULL_TRACKER
 
 
 def test_a_recorded_session_reports_its_loss_without_a_rate(tmp_path: Path) -> None:
@@ -393,6 +395,42 @@ def test_a_recorded_session_reports_its_loss_without_a_rate(tmp_path: Path) -> N
     report = log_quality(log)
     assert report.passages[0].n_frames == 120
     assert report.sample_loss == 0.5
+
+
+class _StallingTracker(NullTracker):
+    """Returns its newest sample again once the link stalls, as getNewestSample does."""
+
+    def __init__(self, stall_after: int) -> None:
+        super().__init__()
+        self.stall_after = stall_after
+        self._polls = 0
+        self._last: GazeSample | None = None
+
+    def poll(self, t: float) -> GazeSample | None:
+        self._polls += 1
+        if self._polls > self.stall_after and self._last is not None:
+            return self._last
+        self._last = super().poll(t)
+        return self._last
+
+    def describe(self) -> dict[str, object]:
+        """Record the tracker as a NullTracker, which has a new sample on every frame."""
+        return _NULL_TRACKER
+
+
+def test_a_stalled_link_shows_as_loss_without_a_rate(tmp_path: Path) -> None:
+    log = EventLog(tmp_path / "s.log", key=new_data_key())
+    ReadingSession(
+        participant="p",
+        tracker=_StallingTracker(stall_after=12),
+        presenter=HeadlessPresenter(seconds_per_passage=1.0, rate_hz=60),
+        log=log,
+    ).run([Passage(id="p1", text="the cat sat")])
+    report = log_quality(log)
+    passage = report.passages[0]
+    assert (passage.n_frames, passage.n_stale) == (60, 48)
+    assert passage.sample_loss == pytest.approx(0.8)
+    assert report.sample_loss == pytest.approx(0.8)
 
 
 def test_a_log_without_frame_counts_still_gives_a_report() -> None:
