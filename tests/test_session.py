@@ -938,6 +938,22 @@ def test_the_headless_presenter_stops_once_its_clock_reaches_abort_after_s() -> 
             call()
 
 
+def test_the_headless_presenter_stops_when_its_clock_equals_abort_after_s() -> None:
+    from readsync.session import SessionAborted
+
+    presenter = HeadlessPresenter(rate_hz=10, abort_after_s=0.2)
+    presenter.start_passage(Passage(id="p1", text="a"), [])
+    assert [presenter.tick()[0] for _ in range(2)] == [0.1, 0.2]
+    with pytest.raises(SessionAborted):
+        presenter.tick()
+
+
+def test_a_question_that_begins_before_the_abort_time_is_answered() -> None:
+    presenter = HeadlessPresenter(seconds_per_question=1.0, abort_after_s=0.5)
+    response = presenter.ask(Question(id="q1", text="One?", answer=True))
+    assert (response.onset, response.response_time) == (0.0, 1.0)
+
+
 def test_an_experimenter_abort_closes_the_trial_the_log_and_the_tracker(tmp_path: Path) -> None:
     from readsync.session import SessionAborted
 
