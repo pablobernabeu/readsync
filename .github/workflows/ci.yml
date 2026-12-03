@@ -68,9 +68,11 @@ jobs:
 
   # Build the distributions and run the sdist's tests against the installed wheel,
   # so that a module or data file missing from either fails here, not after a
-  # release. The build runs beside files that a session writes into the working
-  # tree and assets that the browser demo fetches, which git must ignore and the
-  # sdist must not hold.
+  # release. The wheel is installed with the webcam extra as well, so that the tests
+  # of the webcam demo, which skip without OpenCV, run here and need the demo in the
+  # sdist. The build runs beside files that a session writes into the working tree
+  # and assets that the browser demo fetches, which git must ignore and the sdist
+  # must not hold.
   package:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -110,7 +112,7 @@ jobs:
       - name: Run the sdist's tests against the installed wheel
         run: |
           python -m venv "$RUNNER_TEMP/wheel-env"
-          "$RUNNER_TEMP/wheel-env/bin/python" -m pip install "$(ls dist/*.whl)[dev]"
+          "$RUNNER_TEMP/wheel-env/bin/python" -m pip install "$(ls dist/*.whl)[dev,webcam]"
           mkdir "$RUNNER_TEMP/sdist"
           tar -xzf dist/*.tar.gz -C "$RUNNER_TEMP/sdist" --strip-components=1
           cd "$RUNNER_TEMP/sdist"
