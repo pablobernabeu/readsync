@@ -123,8 +123,8 @@ PLANS: dict[int, list[tuple[int | None, float, int]]] = {
     3: [(0, 2.5, 214), (1, 1.5, 239), (2, 4.5, 228)],
 }
 
-# In the binocular recording, the left eye's gaze lies this many pixels left of the right eye's,
-# which is the gaze that the plan places. The monocular recording holds the right eye's.
+# The left eye's gaze lies this many pixels left of the right eye's, which is the gaze that the
+# plan places.
 _EYE_OFFSET = {"L": -10.0, "R": 0.0}
 _EYE_NAMES = {"L": "LEFT", "R": "RIGHT"}
 _PUPIL = {"L": 980, "R": 1010}
@@ -335,7 +335,8 @@ class _HostPC:
         return 0
 
     def eyeAvailable(self) -> int:
-        return 2 if len(self.eyes) == 2 else 1
+        # pylink's LEFT_EYE, RIGHT_EYE and BINOCULAR.
+        return {"L": 0, "R": 1, "LR": 2}[self.eyes]
 
     def getNewestSample(self) -> None:
         if self.recording and not self.played:
@@ -426,11 +427,13 @@ def _record(folder: Path, eyes: str) -> tuple[Path, EventLog]:
 
 @pytest.fixture(scope="module")
 def files(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
-    """The ASC files of a monocular and a binocular session, and their interest-area CSV."""
+    """The ASC files of sessions that record the right eye, the left eye and both eyes, and
+    their interest-area CSV."""
     monocular, log = _record(tmp_path_factory.mktemp("monocular"), "R")
+    left, _ = _record(tmp_path_factory.mktemp("monocular_left"), "L")
     binocular, _ = _record(tmp_path_factory.mktemp("binocular"), "LR")
     table = interest_areas_to_csv(ITEMS, monocular.parent / "interest_areas.csv", log=log)
-    return {"monocular": monocular, "binocular": binocular, "csv": table}
+    return {"monocular": monocular, "monocular_left": left, "binocular": binocular, "csv": table}
 
 
 @pytest.fixture(scope="module")
@@ -545,6 +548,7 @@ def _expected(trial: int, shift: float, spaces: str) -> dict[int, dict[str, obje
     [
         ("monocular", None, 0.0),
         ("monocular", "right", 0.0),
+        ("monocular_left", None, _EYE_OFFSET["L"]),
         ("binocular", "right", 0.0),
         ("binocular", "left", _EYE_OFFSET["L"]),
     ],
@@ -638,6 +642,31 @@ def test_each_eye_of_a_binocular_recording_has_its_own_measures(
     # The left eye's gaze lies 10 pixels to the left, a letter earlier in most words.
     assert [left[1, word]["LP"] for word in range(3)] == [1, 2, 8]
     assert [right[1, word]["LP"] for word in range(3)] == [2, 3, 4]
+
+
+def test_each_eye_keeps_its_fixations_when_the_eyes_start_and_end_them_at_different_times(
+    recipe: ModuleType, files: dict[str, Path], measures: Callable[..., Rows], tmp_path: Path
+) -> None:
+    edited: list[str] = []
+    # In real recordings, the eyes start and end a fixation a few milliseconds apart. Here each
+    # of the left eye's starts 3 ms later and ends 2 ms earlier than the right eye's, so
+    # pymovements lists the fixations out of the order of their onsets.
+    for line in files["binocular"].read_text(encoding="utf-8").splitlines(keepends=True):
+        fields = line.split()
+        if line.startswith("SFIX L"):
+            line = f"SFIX L   {int(fields[2]) + 3}\n"
+        elif line.startswith("EFIX L"):
+            times = [int(fields[2]) + 3, int(fields[3]) - 2, int(fields[4]) - 5]
+            line = "EFIX L   " + "\t".join([*map(str, times), *fields[5:]]) + "\n"
+        edited.append(line)
+    nested = tmp_path / "nested.asc"
+    nested.write_text("".join(edited), encoding="utf-8")
+    table = recipe.reading_measures(nested, files["csv"], "left")
+    counts = ["TFC", "FPFC", "skipped", "FPF", "LP"]
+    rows = {(row["trial"], row["word_index"]): row for row in table.iter_rows(named=True)}
+    assert {key: [row[name] for name in counts] for key, row in rows.items()} == {
+        key: [row[name] for name in counts] for key, row in measures("binocular", "left").items()
+    }
 
 
 def test_the_fixation_on_the_drift_check_target_is_left_out(
