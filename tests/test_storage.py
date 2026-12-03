@@ -165,3 +165,23 @@ def test_a_record_after_a_failed_write_starts_on_a_new_line(
     # Removing that line repairs the log, because the torn record never joined the chain.
     log.path.write_bytes(b"\n".join([lines[0], lines[2]]) + b"\n")
     assert [e["type"] for e in EventLog(log.path, key=key).events()] == ["a", "c"]
+
+
+def test_a_record_spliced_in_from_another_log_breaks_the_chain(tmp_path: Path) -> None:
+    from readsync.storage import recover_events
+
+    key = new_data_key()  # one data key for several sessions, as in the README
+    first, second = EventLog(tmp_path / "a.log", key=key), EventLog(tmp_path / "b.log", key=key)
+    for log in (first, second):
+        for index in range(3):
+            log.append({"type": "gaze", "t": float(index), "log": log.path.stem})
+    lines_a = first.path.read_bytes().splitlines()
+    lines_b = second.path.read_bytes().splitlines()
+    # The spliced record has the right sequence number, so only its link fails.
+    first.path.write_bytes(b"\n".join([lines_a[0], lines_b[1], lines_a[2]]) + b"\n")
+    with pytest.raises(IntegrityError):
+        first.events()
+    with pytest.raises(IntegrityError):
+        EventLog(first.path, key=key)  # reopening to append verifies the chain too
+    events, problem = recover_events(first.path, key=key)
+    assert [e["log"] for e in events] == ["a"] and problem == "chain broken at record 1"

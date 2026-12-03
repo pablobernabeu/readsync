@@ -99,3 +99,14 @@ def test_a_layout_that_evaluates_as_false_is_still_used() -> None:
     layout = _Falsy(char_width=20)
     row = interest_area_rows([Passage(id="p1", text="cat")], layout)[0]
     assert (row["x1"], row["x2"]) == (layout.x0, layout.x0 + 3 * 20)
+
+
+def test_nested_values_are_exported_as_json(tmp_path: Path) -> None:
+    import json
+
+    # Python's None must become JSON's null.
+    tracker = {"backend": "eyelink", "screen_size": [1920, 1080], "edf": None}
+    out = events_to_csv([{"type": "session_start", "tracker": tracker}], tmp_path / "s.csv")
+    with out.open(encoding="utf-8", newline="") as fh:
+        row = next(csv.DictReader(fh))
+    assert json.loads(row["tracker"]) == tracker
