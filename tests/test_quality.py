@@ -307,6 +307,7 @@ def test_without_a_rate_the_loss_is_measured_against_the_frames_polled() -> None
     assert passage.sample_loss == report.sample_loss == 0.5
     # A rate, where given, decides the samples expected.
     by_rate = session_quality(events, expected_rate_hz=30)
+    assert by_rate.passages[0].sample_loss == pytest.approx(1 - 5 / 5.5, abs=1e-4)
     assert by_rate.sample_loss == pytest.approx(1 - 5 / 5.5, abs=1e-4)
 
 
