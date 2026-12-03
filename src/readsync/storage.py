@@ -14,9 +14,10 @@ The log is append-only and assumes a single writer per file. Each instance
 caches the chain tail at construction, so two processes appending to one file
 would fork the chain. Appended records reach the operating system at once, and
 :meth:`EventLog.sync` asks it to commit them to disk, which the session does at
-the end of every passage. If the machine fails mid-write, the last line can be
-left incomplete, so the log no longer verifies or opens, and
-:func:`recover_events` returns every record before the damage.
+the end of every passage. If the machine fails mid-write, the last record can
+be cut short, so the log no longer verifies or opens, and :func:`recover_events`
+returns every record before the damage. A record that lost only its newline
+still verifies, and the next append starts a new line.
 """
 
 from __future__ import annotations
@@ -69,6 +70,18 @@ class EventLog:
         self._key = key
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._seq, self._last_hash = self._scan_tail()
+        # A crash can leave the last record without its newline. The next
+        # record must start on a new line, or the two would share one and at
+        # least the new record would be lost.
+        self._needs_newline = self._ends_unterminated()
+
+    def _ends_unterminated(self) -> bool:
+        """Whether the file's last record lacks its closing newline."""
+        if not self.path.exists() or self.path.stat().st_size == 0:
+            return False
+        with self.path.open("rb") as fh:
+            fh.seek(-1, os.SEEK_END)
+            return fh.read(1) != b"\n"
 
     def _scan_tail(self) -> tuple[int, str]:
         """Return the next sequence number and the last chain hash, verifying the
@@ -90,8 +103,16 @@ class EventLog:
         record = {"seq": self._seq, "prev": self._last_hash, "event": dict(event)}
         payload = json.dumps(record, sort_keys=True, separators=(",", ":")).encode("utf-8")
         token = encrypt(payload, self._key)
-        with self.path.open("ab") as fh:
-            fh.write(token + b"\n")
+        prefix = b"\n" if self._needs_newline else b""
+        try:
+            with self.path.open("ab") as fh:
+                fh.write(prefix + token + b"\n")
+        except BaseException:
+            # Part of the line may have reached the file, so the next record
+            # starts a new line.
+            self._needs_newline = True
+            raise
+        self._needs_newline = False
         self._last_hash = _chain_hash(self._last_hash, payload)
         self._seq += 1
 

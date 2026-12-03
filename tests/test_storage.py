@@ -115,3 +115,53 @@ def test_recovery_reports_a_key_that_fernet_cannot_use(tmp_path: Path) -> None:
     # The error names the key, so the log does not look damaged.
     with pytest.raises(ValueError, match="new_data_key"):
         recover_events(log.path, key=bytes(range(32)))
+
+
+def test_an_unterminated_last_record_survives_the_next_append(tmp_path: Path) -> None:
+    key = new_data_key()
+    log = EventLog(tmp_path / "s.log", key=key)
+    for index in range(3):
+        log.append({"type": "gaze", "i": index})
+    log.path.write_bytes(log.path.read_bytes()[:-1])  # the crash took the last newline
+    reopened = EventLog(log.path, key=key)
+    reopened.append({"type": "gaze", "i": 3})
+    assert [e["i"] for e in reopened.events()] == [0, 1, 2, 3]
+    assert EventLog(log.path, key=key).head == reopened.head
+
+
+def test_a_record_after_a_failed_write_starts_on_a_new_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from typing import Any
+
+    key = new_data_key()
+    log = EventLog(tmp_path / "s.log", key=key)
+    log.append({"type": "a"})
+    real_open = Path.open
+
+    class _TornFile:
+        """Writes half of the line it is given, then fails as a full disk would."""
+
+        def __init__(self, fh: Any) -> None:
+            self._fh = fh
+
+        def __enter__(self) -> _TornFile:
+            return self
+
+        def __exit__(self, *exc_info: object) -> None:
+            self._fh.close()
+
+        def write(self, data: bytes) -> int:
+            self._fh.write(data[: len(data) // 2])
+            raise OSError("No space left on device")
+
+    monkeypatch.setattr(Path, "open", lambda self, *a, **k: _TornFile(real_open(self, *a, **k)))
+    with pytest.raises(OSError):
+        log.append({"type": "b"})
+    monkeypatch.undo()
+    log.append({"type": "c"})
+    lines = log.path.read_bytes().splitlines()
+    assert len(lines) == 3  # the torn record keeps a line of its own
+    # Removing that line repairs the log, because the torn record never joined the chain.
+    log.path.write_bytes(b"\n".join([lines[0], lines[2]]) + b"\n")
+    assert [e["type"] for e in EventLog(log.path, key=key).events()] == ["a", "c"]
