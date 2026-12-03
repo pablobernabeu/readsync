@@ -26,18 +26,20 @@ Questions, drift checks and trial messages are optional capabilities,
 discovered on the collaborators at run time. A presenter that implements
 ``ask`` collects responses, and one that implements ``show_prompt`` shows the
 questions before the passage under the information-seeking regime. A tracker
-that implements ``drift_correct`` is checked before each passage, and one that
-implements ``begin_trial`` and ``end_trial`` is told where each trial starts
-and ends, which is how the EyeLink data file receives its trial and
-interest-area messages. ``end_trial`` receives the trial's variables: the
-passage, its condition and pair, the target word's interest-area number, which
-is its index plus one, and the trial's status. Backends without these methods
-run without them.
+that implements ``drift_correct`` is checked before each passage, and checked
+again for as long as it sets ``repeat_drift_check``. One that implements
+``begin_trial`` and ``end_trial`` is told where each trial starts and ends,
+which is how the EyeLink data file receives its trial and interest-area
+messages. ``end_trial`` receives the trial's variables: the passage, its
+condition and pair, the target word's interest-area number, which is its index
+plus one, and the trial's status. Backends without these methods run without
+them.
 """
 
 from __future__ import annotations
 
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
 
@@ -339,9 +341,23 @@ class ReadingSession:
             self.presenter.end_passage()
 
     def _drift_check(self, passage_id: str) -> None:
+        """Run the tracker's drift check before a passage, as often as it asks.
+
+        A tracker asks for another attempt through ``repeat_drift_check``, as
+        the EyeLink does when Escape opens its Setup menu, so recording starts
+        only after a check that was not escaped. Each attempt is logged as its
+        own ``drift_check`` event.
+        """
         drift = getattr(self.tracker, "drift_correct", None)
         if drift is None:
             return
+        while True:
+            self._drift_attempt(drift, passage_id)
+            if not getattr(self.tracker, "repeat_drift_check", False):
+                return
+
+    def _drift_attempt(self, drift: Callable[[], float | None], passage_id: str) -> None:
+        """Run one drift check and log it, with any calibration it led to."""
         error = drift()
         event: dict[str, object] = {
             "type": "drift_check", "t": self._now(), "passage": passage_id, "error": error

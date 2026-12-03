@@ -863,3 +863,46 @@ def test_an_experimenter_abort_closes_the_trial_the_log_and_the_tracker(tmp_path
     assert (end["type"], end["status"], end["exception"]) == (
         "session_end", "aborted", "SessionAborted",
     )
+
+
+def test_a_drift_check_that_the_tracker_asks_to_repeat_runs_again_before_recording(
+    tmp_path: Path,
+) -> None:
+    class _Escaped(_TrialTracker):
+        """Reports Escape at the first check, as the EyeLink does, then succeeds."""
+
+        def __init__(self) -> None:
+            super().__init__()
+            self.last_calibration_message = "GOOD 0.31 deg"
+            self.outcomes: list[tuple[int, float | None]] = [(27, None), (0, 0.3)]
+
+        def drift_correct(self) -> float | None:
+            super().drift_correct()
+            self.last_drift_status, error = self.outcomes.pop(0)
+            self.repeat_drift_check = self.last_drift_status == 27
+            return error
+
+    tracker = _Escaped()
+    log = EventLog(tmp_path / "s.log", key=new_data_key())
+    ReadingSession(
+        participant="p",
+        tracker=tracker,
+        presenter=HeadlessPresenter(seconds_per_passage=0.1),
+        log=log,
+    ).run_items([StimulusItem(passage=Passage(id="p1", text="a b c"), condition="high")])
+    assert tracker.calls == [
+        "begin p1 3", "drift", "drift", "start", "stop", "end p1 high completed",
+    ]
+    checks = [
+        (e["type"], e.get("drift_status"), e.get("error"))
+        for e in log.events()
+        if e["type"] in ("calibration", "drift_check")
+    ]
+    assert checks == [
+        ("calibration", None, None),
+        ("drift_check", 27, None),
+        # The escaped check may have led to a recalibration, so the outcome is
+        # logged even though its message repeats the first one.
+        ("calibration", None, None),
+        ("drift_check", 0, 0.3),
+    ]
