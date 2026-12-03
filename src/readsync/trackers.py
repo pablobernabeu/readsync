@@ -168,6 +168,8 @@ class EyeLinkTracker:
         The Host PC address. The SR Research default is ``100.1.1.1``.
     sample_rate:
         Samples per second requested from the tracker, for example 1000.
+        :meth:`connect` raises ``RuntimeError`` when the tracker refuses the
+        rate, as it does any other setting it refuses.
     calibration:
         The calibration layout, for example ``HV9`` for nine points or ``HV5``.
     screen_size:
@@ -246,6 +248,7 @@ class EyeLinkTracker:
         self._pylink: Any = None
         self._link: Any = None
         self._missing: float = _MISSING_DATA
+        self._data_file_open = False
         self._graphics_open = False
         self._trials = 0
         self.last_calibration_message: str | None = None
@@ -257,7 +260,8 @@ class EyeLinkTracker:
 
         Raises ``FileExistsError`` before the Host PC is reached when an earlier
         session's local data file or interest-area sets already use this
-        session's names.
+        session's names, and ``RuntimeError`` when the tracker cannot open the
+        data file or refuses a setting.
         """
         try:
             import pylink
@@ -267,7 +271,7 @@ class EyeLinkTracker:
                 "machine, or use NullTracker for development."
             ) from exc
         self._refuse_earlier_files()
-        self._configure(pylink)  # pragma: no cover - requires the EyeLink host
+        self._configure(pylink)
 
     def _local_edf(self) -> Path:
         """The local path of the data file, beside which the interest-area sets go."""
@@ -295,30 +299,41 @@ class EyeLinkTracker:
                 "its data file and interest-area sets do not replace another session's."
             )
 
-    def _configure(self, pylink: Any) -> None:  # pragma: no cover - requires the host
+    def _configure(self, pylink: Any) -> None:
         self._pylink = pylink
         self._missing = float(pylink.MISSING_DATA)
         self._link = pylink.EyeLink(None if self.dummy else self.address)
         # SR Research's examples put the tracker in offline (idle) mode before
         # opening the data file and sending configuration commands.
         self._link.setOfflineMode()
-        self._link.openDataFile(self.edf_name)
+        error = self._link.openDataFile(self.edf_name)
+        if error:
+            raise RuntimeError(f"the EyeLink could not open {self.edf_name} (error {error})")
+        self._data_file_open = True
         width, height = self.screen_size
         coords = f"0 0 {width - 1} {height - 1}"
-        self._link.sendCommand(f"sample_rate {self.sample_rate}")
-        self._link.sendCommand(f"calibration_type = {self.calibration}")
-        self._link.sendCommand(f"screen_pixel_coords = {coords}")
+        self._command(f"sample_rate {self.sample_rate}")
+        self._command(f"calibration_type = {self.calibration}")
+        self._command(f"screen_pixel_coords = {coords}")
         self._link.sendMessage(f"DISPLAY_COORDS {coords}")
-        self._link.sendCommand("recording_parse_type = GAZE")
-        self._link.sendCommand(
+        self._command("recording_parse_type = GAZE")
+        self._command(
             "file_event_filter = "
             "LEFT,RIGHT,FIXATION,SACCADE,BLINK,MESSAGE,BUTTON,INPUT"
         )
         # Pupil area and gaze-resolution channels are excluded as a
         # data-minimisation default, so the record holds gaze coordinates and
         # status alone. Re-enable them per protocol where a study needs them.
-        self._link.sendCommand("file_sample_data = LEFT,RIGHT,GAZE,STATUS")
-        self._link.sendCommand("link_sample_data = LEFT,RIGHT,GAZE,STATUS")
+        self._command("file_sample_data = LEFT,RIGHT,GAZE,STATUS")
+        self._command("link_sample_data = LEFT,RIGHT,GAZE,STATUS")
+
+    def _command(self, command: str) -> None:
+        """Send a configuration command, or raise ``RuntimeError`` if it is refused."""
+        result = self._link.sendCommand(command)
+        # 0 is pylink's OK_RESULT. Any other result is the tracker's error code,
+        # so the setting did not take effect.
+        if result != 0:
+            raise RuntimeError(f"the EyeLink refused {command!r} (result {result})")
 
     def calibrate(self) -> None:
         if self._link is None:
@@ -476,9 +491,11 @@ class EyeLinkTracker:
             return
         self._link.setOfflineMode()
         self._pylink.msecDelay(500)
-        self._link.closeDataFile()
-        if not self.dummy:
-            self._link.receiveDataFile(self.edf_name, self.receive_to or self.edf_name)
+        if self._data_file_open:
+            self._data_file_open = False
+            self._link.closeDataFile()
+            if not self.dummy:
+                self._link.receiveDataFile(self.edf_name, self.receive_to or self.edf_name)
         self._link.close()
         self._link = None
         if self._graphics_open:

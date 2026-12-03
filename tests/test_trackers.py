@@ -90,6 +90,8 @@ class _Link(_FakeLink):
         super().__init__()
         self.calls: list[str] = []
         self.commands: list[str] = []
+        self.command_results: dict[str, int] = {}
+        self.open_result = 0
         self.connected = 1
         self.break_pressed = 0
         self.drift_statuses: list[int] = []
@@ -113,10 +115,22 @@ class _Link(_FakeLink):
 
     def openDataFile(self, name: str) -> int:
         self.calls.append(f"openDataFile {name}")
-        return 0
+        return self.open_result
 
     def sendCommand(self, command: str) -> int:
         self.commands.append(command)
+        return self.command_results.get(command, 0)
+
+    def closeDataFile(self) -> int:
+        self.calls.append("closeDataFile")
+        return 0
+
+    def receiveDataFile(self, src: str, dest: str, opt: int = 2) -> int:
+        self.calls.append(f"receiveDataFile {src} {dest} {opt}")
+        return 1
+
+    def close(self) -> int:
+        self.calls.append("close")
         return 0
 
 
@@ -133,6 +147,9 @@ class _Pylink:
     def EyeLink(self, address: str | None) -> _Link:
         self.addresses.append(address)
         return self.link
+
+    def msecDelay(self, ms: int) -> None:
+        return None
 
 
 def _connect(
@@ -182,6 +199,28 @@ def test_connect_ignores_leftover_sets_when_it_writes_none(
         edf_name="s01", receive_to=str(tmp_path / "s01.edf"), interest_area_files=False
     )
     assert _connect(monkeypatch, tracker).addresses == ["100.1.1.1"]
+
+
+def test_connect_raises_when_the_tracker_refuses_a_setting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    link = _Link()
+    link.command_results["sample_rate 2000"] = 1
+    tracker = EyeLinkTracker(sample_rate=2000, receive_to=str(tmp_path / "s.edf"))
+    with pytest.raises(RuntimeError, match="refused 'sample_rate 2000'"):
+        _connect(monkeypatch, tracker, link)
+
+
+def test_connect_raises_when_the_data_file_does_not_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    link = _Link()
+    link.open_result = -1
+    tracker = EyeLinkTracker(edf_name="s01", receive_to=str(tmp_path / "s01.edf"))
+    with pytest.raises(RuntimeError, match="could not open s01.edf"):
+        _connect(monkeypatch, tracker, link)
+    tracker.close()  # releases the link without fetching a file that was never opened
+    assert link.calls == ["setOfflineMode", "openDataFile s01.edf", "setOfflineMode", "close"]
 
 
 def test_eyelink_trial_messages_and_interest_area_file(tmp_path: Path) -> None:
