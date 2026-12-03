@@ -3,7 +3,7 @@
 The demo needs OpenCV and NumPy, which come with the ``webcam`` extra, so these
 tests are skipped without them. The window calls are replaced by stand-ins that
 record what would have been drawn. web-demo/test/record.test.mjs checks the
-browser demo on the same cases.
+browser demo on the cases that both demos share.
 """
 
 from __future__ import annotations

@@ -14,11 +14,12 @@ cross-validation that holds out each target at every head angle, and the
 calibration can be redone before reading starts. While reading, the dot turns
 amber and a note asks for a recalibration once the head turns more than 12 degrees
 beyond the calibrated range. During blinks, the dot stays at its last position.
-The log records each frame's own gaze estimate and the word it falls on, and only
-the dot and the highlighted word are smoothed. Each frame that the demo processes
-gives a gaze row, which is marked invalid during a blink, when no face is found,
-when gaze falls off the window and once the head has moved too far. A row without
-an estimate gives the reason in its detail. All events share one session clock,
+The log records each frame's own gaze estimate and a word entry when that estimate
+first falls on a new word. Only the dot and the highlighted word are smoothed.
+Each frame that the demo processes gives a gaze row, which is marked invalid
+during a blink, when no face is found, when gaze falls off the window and once the
+head has turned more than 12 degrees beyond the calibrated range. A row without an
+estimate gives the reason in its detail. All events share one session clock,
 including across recalibrations, and each calibration is logged with its
 cross-validated error and the camera's resolution.
 

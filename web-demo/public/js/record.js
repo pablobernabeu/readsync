@@ -81,14 +81,15 @@ export class ReadingRecorder {
   // frame arrived, and failed, set when detection failed. A delivery without a
   // frame carries since, the time of the delivery before it. Also takes the
   // current time, the window's size in pixels and whether the window has moved
-  // since calibration. Every frame gives a gaze row. Returns the events to log,
-  // the dot to draw as normalised coordinates (or null), whether the dot is
-  // valid, the index of the word to highlight (or -1) and the note to show.
+  // since calibration. Returns the events to log, the dot to draw as normalised
+  // coordinates (or null), whether the dot is valid, the index of the word to
+  // highlight (or -1) and the note to show.
   //
   // A frame captured before the sentence was put on the page shows the previous
   // screen. A frame that reaches the page more than 250 ms after its capture can
   // fall behind a row for a missing frame, and logging it would put the rows out
-  // of time order. Both are dropped, and null is returned.
+  // of time order. Both are dropped, and null is returned. Every other frame
+  // gives a gaze row.
   frame(delivered, { now, width, height, resized }) {
     const { signal, frameTime } = delivered;
     // A row for a missing frame is stamped when the gap began, at the delivery

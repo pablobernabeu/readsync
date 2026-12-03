@@ -1,6 +1,6 @@
 // Checks what the reading stage records for each camera frame (public/js/record.js).
-// examples/webcam_live_demo.py records the same rows, and tests/test_webcam_demo.py
-// checks it on the same cases.
+// tests/test_webcam_demo.py checks examples/webcam_live_demo.py on the cases that
+// both demos share.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -127,7 +127,7 @@ test("the calibration event records the camera's resolution", () => {
   assert.equal(detail, "cv_error=0.0123 accepted=true viewport=1400x700 dpr=2 camera=640x480");
 });
 
-test("every frame gives a gaze row, with the reason when it gives no estimate", () => {
+test("each frame not dropped gives a gaze row, with the reason when it has no estimate", () => {
   const recorder = reading();
   const failed = { signal: null, frameTime: ORIGIN + 1100, failed: true };
   const rows = [
