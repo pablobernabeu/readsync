@@ -7,17 +7,18 @@ that it exports to CSV. It uses readsync for the gaze signals, the head-aware
 calibration, the interest areas, the log and the export, and OpenCV for the
 camera and the window.
 
-Calibration runs at two head positions by default (set with --poses), so the model
-can learn how head yaw and pitch shift the mapping. Its error is estimated by
-cross-validation that holds out each target at every position, and the calibration
-can be redone before reading starts. While reading, the dot turns amber and a note
-asks for a recalibration once the head turns more than 12 degrees beyond the
-calibrated range. During blinks, the dot stays at its last position. The log
-records each frame's own gaze estimate and the word it falls on, and only the dot
-and the highlighted word are smoothed. Each frame that the demo processes gives a
-gaze row, which is marked invalid during a blink, when no face is found, when gaze
-falls off the window and once the head has moved too far. A row without an
-estimate gives the reason in its detail. All events share one session clock,
+Calibration runs at two head angles by default (set with --poses), first with the
+head straight and then turned a little to one side, so that the model can learn
+how head yaw and pitch shift the mapping. Its error is estimated by
+cross-validation that holds out each target at every head angle, and the
+calibration can be redone before reading starts. While reading, the dot turns
+amber and a note asks for a recalibration once the head turns more than 12 degrees
+beyond the calibrated range. During blinks, the dot stays at its last position.
+The log records each frame's own gaze estimate and the word it falls on, and only
+the dot and the highlighted word are smoothed. Each frame that the demo processes
+gives a gaze row, which is marked invalid during a blink, when no face is found,
+when gaze falls off the window and once the head has moved too far. A row without
+an estimate gives the reason in its detail. All events share one session clock,
 including across recalibrations, and each calibration is logged with its
 cross-validated error and the camera's resolution.
 
@@ -199,8 +200,12 @@ def _pose_instructions(index: int, total: int) -> list[str]:
     if index == 0:
         return [head, "Sit naturally and look straight at the screen.",
                 "Follow each dot with your eyes.", "Press SPACE to begin."]
-    return [head, "Move to a slightly different head position",
-            "(turn a little, or sit a little differently) and hold it.",
+    # The model learns from the head's angle and has no input for its distance
+    # from the screen. Each further pose turns the head the other way from the
+    # last, so that three poses or more do not repeat one.
+    side = "one side" if index % 2 else "the other side"
+    return [head, f"Turn your head a little to {side} (about 10 to 15 degrees)",
+            "and hold it there at the same distance from the screen.",
             "Keep following the dots. Press SPACE to begin."]
 
 
@@ -390,8 +395,8 @@ def main() -> None:
                              "(0, 1]. Lower is steadier but lags more. The log records "
                              "each frame's own estimate")
     parser.add_argument("--poses", type=int, default=2,
-                        help="head positions to calibrate at; 2 or more enables head-pose "
-                             "compensation, 1 is a quick single-pose calibration")
+                        help="head angles to calibrate at. Two or more let the model "
+                             "compensate for head pose, and 1 gives a quick calibration")
     args = parser.parse_args()
 
     if not args.model.is_file():

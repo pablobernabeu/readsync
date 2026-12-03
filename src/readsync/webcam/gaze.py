@@ -86,11 +86,12 @@ class HeadAwareGazeModel:
     """Maps gaze signals to a normalised screen position, compensating head pose.
 
     ``pose_lo`` and ``pose_hi`` are the per-axis range of head orientation seen
-    during calibration. Calibrating at more than one head position widens that
-    range and gives the yaw and pitch terms something to learn from. The model is
+    during calibration. Calibrating with the head turned to more than one angle
+    widens that range and gives the yaw and pitch terms something to learn from.
+    Leaning in or back changes no angle, so it gives them nothing. The model is
     supported by data only near the calibrated poses. With two poses, head
-    positions inside the per-axis range but away from the line between them are
-    extrapolated, and :meth:`pose_drift_degrees` does not flag them.
+    orientations inside the per-axis range but away from the line between them
+    are extrapolated, and :meth:`pose_drift_degrees` does not flag them.
     """
 
     coeffs_x: list[float]

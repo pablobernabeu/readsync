@@ -542,7 +542,7 @@ def test_head_aware_model_compensates_head_pose() -> None:
 
 
 def test_head_aware_model_fits_two_poses_with_different_gain() -> None:
-    # Calibrate at two head positions, each held still (constant yaw and pitch), as
+    # Calibrate at two head poses, each held still (constant yaw and pitch), as
     # the app does. Head pose here changes the *gain* of the iris feature, not just
     # an offset, so an additive pose term cannot fit both poses and would adhere to
     # one of them. The pose-by-feature interaction terms fit each pose's mapping.

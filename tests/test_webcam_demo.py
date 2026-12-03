@@ -252,6 +252,23 @@ def test_the_summary_gives_the_share_of_valid_gaze_rows(demo: ModuleType) -> Non
     assert demo._summary(eighth).endswith("(8 gaze rows, 1 trusted, 13%, 0 word entries)")
 
 
+def test_each_further_calibration_pose_turns_the_head_the_other_way(demo: ModuleType) -> None:
+    turns = [demo._pose_instructions(index, 4)[1] for index in range(1, 4)]
+    assert turns == [
+        "Turn your head a little to one side (about 10 to 15 degrees)",
+        "Turn your head a little to the other side (about 10 to 15 degrees)",
+        "Turn your head a little to one side (about 10 to 15 degrees)",
+    ]
+
+
+def test_the_calibration_instructions_fit_the_window(demo: ModuleType) -> None:
+    for index in range(3):
+        for line in demo._pose_instructions(index, 3):
+            # _prompt draws each line from x = 60 at this scale and thickness.
+            (width, _), _ = demo.cv2.getTextSize(line, demo.FONT, 0.85, 2)
+            assert 60 + width <= demo.WIDTH, line
+
+
 class _Capture:
     """Stands in for ``cv2.VideoCapture``: a camera that gives only 640 by 480 frames."""
 

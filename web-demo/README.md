@@ -12,7 +12,7 @@ The MediaPipe runtime, the model and their licence are vendored by `scripts/fetc
 
 ## What it does
 
-The page loads the model and the stimuli before asking for camera access, so the permission prompt appears only once the page is ready. It then calibrates on a 3 by 3 grid of dots at each of two head positions, so that the model can learn how head pose shifts the iris feature. It reports a cross-validated error, holding out each target at both positions, flags errors above 6% of the screen and offers a redo. The webcam self-view is hidden while the dots are shown, so it cannot cover the corner targets.
+The page loads the model and the stimuli before asking for camera access, so the permission prompt appears only once the page is ready. It then calibrates on a 3 by 3 grid of dots twice, first with the head straight and then turned a little to one side, so that the model can learn how head pose shifts the iris feature. It reports a cross-validated error, holding out each target at both head angles, flags errors above 6% of the screen and offers a redo. The webcam self-view is hidden while the dots are shown, so it cannot cover the corner targets.
 
 The reading stage shows sentences from the controlled frequency set with a live gaze dot and a box round the word under it. It presents one member of each matched pair, alternating condition across pairs, so the reader never sees the same sentence frame twice (`public/js/stimuli.js`). The assignment is the same in every session, so data from the demo cannot separate the frequency contrast from the sentences. Every stage can be operated by button as well as by keyboard, so the demo also works on touch devices.
 

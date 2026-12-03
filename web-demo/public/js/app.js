@@ -22,7 +22,7 @@ import {
 import { selectDemoItems } from "/js/stimuli.js";
 
 const CALIB_AXIS = [0.12, 0.5, 0.88]; // a 3x3 grid per pose
-const POSES = 2; // calibrate at two head positions so head pose is learned
+const POSES = 2; // calibrate with the head at two angles, so that the model learns head pose
 const SAMPLES_PER_TARGET = 18;
 const SETTLE_MS = 700;
 const MAX_CV_ERROR = 0.06; // flag a calibration whose cross-validated error exceeds 6% of the screen
@@ -271,10 +271,10 @@ async function runCalibration() {
           ? "<h2>Calibration pose 1</h2><p>Sit the way you will when reading, look " +
             "straight at the screen, and follow each dot with your eyes. Keep your head " +
             "still through this pose.</p>"
-          : `<h2>Calibration pose ${pose + 1}</h2><p>Now turn your head to one side, or ` +
-            "lean in or back, and hold that clearly different position while you follow " +
-            "the dots. A noticeably different pose here, not a tiny shift, is what lets " +
-            "the tracker learn to follow your head.</p>";
+          : `<h2>Calibration pose ${pose + 1}</h2><p>Now turn your head a little to one ` +
+            "side, about 10 to 15 degrees, and hold it there while you follow the dots with " +
+            "your eyes. Stay at the same distance from the screen: the tracker learns from " +
+            "the change in your head's angle and cannot use a lean in or back.</p>";
       showScreen("instruction");
       setHint("Click Begin when you are ready.");
       await waitAction([{ el: $("instruction-go"), value: "go", keys: [" "] }]);
