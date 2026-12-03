@@ -112,7 +112,7 @@ class EventLog:
         except BaseException:
             # An interrupt such as KeyboardInterrupt can arrive once the whole
             # line has reached the file, and the record then belongs to the
-            # chain. Otherwise part of the line may be there, so the next
+            # chain. Otherwise, part of the line may be there, so the next
             # record starts a new line.
             if self.path.exists() and self.path.stat().st_size == start + len(line):
                 self._last_hash, self._seq, self._needs_newline = chained, self._seq + 1, False

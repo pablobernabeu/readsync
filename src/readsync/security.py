@@ -157,11 +157,11 @@ def _wrap(method: Any) -> Any:
     :class:`OfflineViolation` for a connection that an active guard refuses and
     passes any other to ``method``.
 
-    Each wrapper calls the method that was installed when it was made, so it
-    never calls itself, not even through another library's patch that wraps it.
+    Each wrapper calls a method that was installed before it was made, so it
+    never calls itself, even through another library's patch that wraps it.
     A wrapper of ours can be found installed when another patch replaced it and
-    was undone after the last guard exited. It is then replaced by the method
-    it calls, so that wrappers do not pile up.
+    was undone after the last guard exited. The new wrapper then calls the
+    method that the old one called, so that wrappers do not pile up.
     """
     # Only a plain function can be one of the wrappers made here.
     if isinstance(method, FunctionType) and method in _WRAPPED:
