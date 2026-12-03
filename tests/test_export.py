@@ -110,3 +110,16 @@ def test_nested_values_are_exported_as_json(tmp_path: Path) -> None:
     with out.open(encoding="utf-8", newline="") as fh:
         row = next(csv.DictReader(fh))
     assert json.loads(row["tracker"]) == tracker
+
+
+def test_the_start_time_is_left_out_of_the_event_csv_unless_asked(tmp_path: Path) -> None:
+    start = {"type": "session_start", "participant": "p", "started_utc": "2026-12-03T09:15:00Z"}
+    with events_to_csv([start], tmp_path / "a.csv").open(encoding="utf-8", newline="") as fh:
+        assert "started_utc" not in next(csv.reader(fh))
+    log = EventLog(tmp_path / "s.log", key=new_data_key())
+    log.append(start)
+    with log_to_csv(log, tmp_path / "b.csv").open(encoding="utf-8", newline="") as fh:
+        assert "started_utc" not in next(csv.reader(fh))
+    out = log_to_csv(log, tmp_path / "c.csv", include_start_time=True)
+    with out.open(encoding="utf-8", newline="") as fh:
+        assert next(csv.DictReader(fh))["started_utc"] == "2026-12-03T09:15:00Z"

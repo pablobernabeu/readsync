@@ -47,8 +47,18 @@ def _cell(value: Any) -> Any:
     return json.dumps(value) if isinstance(value, (list, dict)) else value
 
 
-def events_to_csv(events: Sequence[dict[str, Any]], path: str | Path) -> Path:
-    """Write a list of event dicts to a CSV, one row per event, and return the path."""
+def events_to_csv(
+    events: Sequence[dict[str, Any]], path: str | Path, *, include_start_time: bool = False
+) -> Path:
+    """Write a list of event dicts to a CSV, one row per event, and return the path.
+
+    The CSV is not encrypted, so the ``started_utc`` field of ``session_start``,
+    the date and time of the session, is left out unless ``include_start_time``
+    is true. Anyone who knows when a participant came could otherwise pick out
+    their session.
+    """
+    if not include_start_time:
+        events = [{k: v for k, v in event.items() if k != "started_utc"} for event in events]
     out = Path(path)
     out.parent.mkdir(parents=True, exist_ok=True)
     cols = _columns(events)
@@ -59,14 +69,15 @@ def events_to_csv(events: Sequence[dict[str, Any]], path: str | Path) -> Path:
     return out
 
 
-def log_to_csv(log: EventLog, path: str | Path) -> Path:
+def log_to_csv(log: EventLog, path: str | Path, *, include_start_time: bool = False) -> Path:
     """Decrypt and verify ``log``, then write it to CSV.
 
     Raises :class:`readsync.security.DecryptionError` or
     :class:`readsync.storage.IntegrityError` if the log fails verification, so a
-    tampered log halts the export.
+    tampered log halts the export. The session's start time is left out unless
+    ``include_start_time`` is true, as in :func:`events_to_csv`.
     """
-    return events_to_csv(log.events(), path)
+    return events_to_csv(log.events(), path, include_start_time=include_start_time)
 
 
 def interest_area_rows(
