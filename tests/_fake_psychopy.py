@@ -1,8 +1,8 @@
 """A minimal stand-in for the parts of PsychoPy that the presenter uses.
 
 It records draws and flips, so tests can check what would be on screen at each
-flip without a display. Its keyboard returns scripted key presses, filtered by
-key list as PsychoPy's are.
+flip without a display. Its keyboard receives scripted presses and releases and
+returns them as PsychoPy 2024.1 and later do.
 """
 
 from __future__ import annotations
@@ -110,31 +110,69 @@ class TextStim:
 
 
 class KeyPress:
-    def __init__(self, name: str, rt: float) -> None:
+    """A key press, whose ``duration`` stays ``None`` until the key is released."""
+
+    def __init__(self, name: str, rt: float, duration: float | None = None) -> None:
         self.name = name
         self.rt = rt
+        self.tDown = rt
+        self.duration = duration
+
+
+class Release:
+    """The release of an earlier press, for the script of the poll that receives it."""
+
+    def __init__(self, press: KeyPress, duration: float) -> None:
+        self.press = press
+        self.duration = duration
 
 
 class Keyboard:
     def __init__(self) -> None:
         self.clock = Clock()
-        self.script: list[list[KeyPress]] = []
+        # What arrives before each of the presenter's polls. A press scripted
+        # with a duration was released before the poll.
+        self.script: list[list[KeyPress | Release]] = []
+        # The presses received and not yet returned, as in PsychoPy.
+        self.responses: list[KeyPress] = []
 
     def clearEvents(self) -> None:
-        return None
+        self.responses = []
 
     def getKeys(
-        self, keyList: list[str] | None = None, waitRelease: bool = True
+        self, keyList: list[str] | None = None, waitRelease: bool = True, clear: bool = True
     ) -> list[KeyPress]:
-        """Return the next scripted presses that are in ``keyList``, as PsychoPy does.
+        """Return the presses received that are in ``keyList``, as PsychoPy does.
+
+        The presenter's poll, which asks with ``waitRelease=False`` and clears,
+        first receives the next entry of the script. As in PsychoPy, a release
+        sets the press's duration and the same object is received again.
+        ``waitRelease=False`` returns only presses whose key is still down, and
+        ``waitRelease=True`` only released ones. With ``clear``, the presses
+        returned are no longer kept.
 
         A poll after the script has run out fails the test: a presenter waiting
         for a key that the list filters out would otherwise poll indefinitely.
         """
-        if not self.script:
-            raise AssertionError("the presenter polled after the scripted key presses ran out")
-        presses = self.script.pop(0)
-        return [press for press in presses if not keyList or press.name in keyList]
+        if clear and not waitRelease:
+            if not self.script:
+                raise AssertionError("the presenter polled after the scripted key presses ran out")
+            for event in self.script.pop(0):
+                if isinstance(event, Release):
+                    event.press.duration = event.duration
+                    event = event.press
+                self.responses.append(event)
+        keys: list[KeyPress] = []
+        for press in self.responses:
+            if (
+                (press.duration is not None) == waitRelease
+                and (not keyList or press.name in keyList)
+                and all(press is not key for key in keys)
+            ):
+                keys.append(press)
+        if clear:
+            self.responses = [p for p in self.responses if all(p is not key for key in keys)]
+        return keys
 
 
 def install(

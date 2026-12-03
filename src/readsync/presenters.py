@@ -108,6 +108,10 @@ class PsychoPyPresenter:
         self._keyboard: Any = None
         self._visual: Any = None
         self._stims: list[Any] = []
+        # The presses already returned, or held when a screen began, keyed by
+        # identity, because PsychoPy's key presses compare equal by name and
+        # cannot be hashed.
+        self._noted: dict[int, Any] = {}
 
     def _ensure_window(self) -> None:
         if self._win is not None:
@@ -186,7 +190,7 @@ class PsychoPyPresenter:
             )
             for area in areas
         ]
-        self._keyboard.clearEvents()
+        self._clear_keys()
         # Frame intervals are recorded during passages only, so that the time
         # between passages does not count as dropped frames.
         self._win.recordFrameIntervals = True
@@ -234,14 +238,40 @@ class PsychoPyPresenter:
             "quit_keys": list(self.quit_keys),
         }
 
-    def _keys(self, wanted: Sequence[str]) -> list[Any]:
-        """The presses of the ``wanted`` keys since the last poll.
+    def _clear_keys(self) -> None:
+        """Discard the presses made before a new screen.
 
-        Raises :class:`SessionAborted` when a quit key was pressed.
+        PsychoPy keeps a press that is still held when its events are cleared
+        and returns it once the key is released. The presses held now, such as
+        the space bar that accepted a drift check, are noted first, so that
+        their releases are not taken for new presses.
         """
-        keys: list[Any] = self._keyboard.getKeys(
-            keyList=[*wanted, *self.quit_keys], waitRelease=False
-        )
+        for key in self._keyboard.getKeys(waitRelease=False, clear=False):
+            self._noted[id(key)] = key
+        self._keyboard.clearEvents()
+
+    def _keys(self, wanted: Sequence[str]) -> list[Any]:
+        """The presses of the ``wanted`` keys since the last poll, earliest first.
+
+        A key pressed and released between two polls counts too. Raises
+        :class:`SessionAborted` when a quit key was pressed.
+        """
+        names = [*wanted, *self.quit_keys]
+        keys: list[Any] = self._keyboard.getKeys(keyList=names, waitRelease=False)
+        for key in keys:
+            self._noted[id(key)] = key
+        # Since 2024.1, PsychoPy's waitRelease=False leaves out a press whose
+        # release arrived before the poll, such as a brief tap during a slow
+        # frame. Released presses are therefore fetched too. A press noted
+        # earlier comes back once more when its key is released, and is skipped.
+        keys += [
+            key
+            for key in self._keyboard.getKeys(keyList=names, waitRelease=True)
+            if self._noted.pop(id(key), None) is not key
+        ]
+        # Held presses are listed first, but a released tap can have come
+        # before them.
+        keys.sort(key=lambda key: key.tDown)
         for key in keys:
             if key.name in self.quit_keys:
                 raise SessionAborted(f"the experimenter pressed {key.name} to stop the session")
@@ -317,7 +347,7 @@ class PsychoPyPresenter:
         if on_flip is not None:
             self._win.callOnFlip(on_flip)
         self._win.flip()
-        self._keyboard.clearEvents()
+        self._clear_keys()
         return stim
 
     def show_prompt(self, text: str) -> float:

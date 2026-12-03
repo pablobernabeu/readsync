@@ -1,9 +1,9 @@
 """Tests for the PsychoPy presenter that do not need a display.
 
 They run the presenter against a stand-in for PsychoPy (tests/_fake_psychopy.py),
-which records what is drawn before each flip and filters key presses by key list,
-as PsychoPy does. Drawing on a real display, where font metrics and positions
-matter, has been run only through the example scripts.
+which records what is drawn before each flip and returns key presses and
+releases as PsychoPy does. Drawing on a real display, where font metrics and
+positions matter, has been run only through the example scripts.
 """
 
 from __future__ import annotations
@@ -256,8 +256,12 @@ def _example_main(
         polls = 0
 
         def getKeys(
-            self, keyList: list[str] | None = None, waitRelease: bool = True
+            self, keyList: list[str] | None = None, waitRelease: bool = True, clear: bool = True
         ) -> list[_fake_psychopy.KeyPress]:
+            # Each press is held across the poll that returns it, and no key
+            # is held when a screen begins.
+            if waitRelease or not clear:
+                return []
             self.polls += 1
             if self.polls == quit_at_poll:
                 return [_fake_psychopy.KeyPress("escape", 0.5)]
@@ -315,6 +319,108 @@ def test_escape_stops_the_session_on_every_screen(
         else:
             presenter.ask(Question(id="q", text="Was it red?", answer=True))
     assert presenter._keyboard.script == []
+
+
+@pytest.mark.parametrize("screen", ["passage", "prompt", "question", "quit"])
+def test_a_key_pressed_and_released_between_two_polls_counts(
+    screen: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from readsync.session import SessionAborted
+    from readsync.stimuli import Question
+    from tests import _fake_psychopy
+
+    _fake_psychopy.install(monkeypatch)
+    presenter = PsychoPyPresenter(size=(800, 600), fullscreen=False)
+    presenter._ensure_window()
+    key = {"passage": "space", "prompt": "space", "question": "y", "quit": "escape"}[screen]
+    presenter._keyboard.script = [[], [_fake_psychopy.KeyPress(key, 0.4, duration=0.03)]]
+    if screen == "passage":
+        presenter.start_passage(Passage(id="p", text="hello"), [])
+        assert [presenter.tick()[1] for _ in range(2)] == [False, True]
+    elif screen == "prompt":
+        presenter.show_prompt("Who left?")
+    elif screen == "question":
+        response = presenter.ask(Question(id="q", text="Was it red?", answer=True))
+        assert response.response is True
+        assert response.response_time == pytest.approx(response.onset + 0.4)
+    else:
+        with pytest.raises(SessionAborted, match="pressed escape"):
+            presenter.ask(Question(id="q", text="Was it red?", answer=True))
+    assert presenter._keyboard.script == []
+
+
+def test_a_press_is_counted_once_when_its_release_comes_later(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from readsync.stimuli import Question
+    from tests import _fake_psychopy
+
+    _fake_psychopy.install(monkeypatch)
+    presenter = PsychoPyPresenter(size=(800, 600), fullscreen=False)
+    presenter._ensure_window()
+    held = _fake_psychopy.KeyPress("y", 0.4)
+    presenter._keyboard.script = [[held]]
+    assert presenter.ask(Question(id="q1", text="Red?", answer=True)).response is True
+    # Y is released once the next question is shown.
+    presenter._keyboard.script = [
+        [_fake_psychopy.Release(held, 0.5)], [_fake_psychopy.KeyPress("n", 0.6)]
+    ]
+    assert presenter.ask(Question(id="q2", text="Blue?", answer=True)).response is False
+    assert presenter._keyboard.script == []
+
+
+def test_the_release_of_a_key_held_when_a_passage_begins_is_not_a_press(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tests import _fake_psychopy
+
+    _fake_psychopy.install(monkeypatch)
+    presenter = PsychoPyPresenter(size=(800, 600), fullscreen=False)
+    presenter._ensure_window()
+    # The space bar that accepted the drift check is still held when the
+    # passage begins. The calibration graphics received the press and left it.
+    held = _fake_psychopy.KeyPress("space", 0.1)
+    presenter._keyboard.responses = [held]
+    presenter.start_passage(Passage(id="p", text="hello"), [])
+    presenter._keyboard.script = [
+        [], [_fake_psychopy.Release(held, 0.4)], [], [_fake_psychopy.KeyPress("space", 2.0)]
+    ]
+    assert [presenter.tick()[1] for _ in range(4)] == [False, False, False, True]
+
+
+def test_the_release_of_a_key_held_since_the_passage_does_not_answer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from readsync.stimuli import Question
+    from tests import _fake_psychopy
+
+    _fake_psychopy.install(monkeypatch)
+    presenter = PsychoPyPresenter(size=(800, 600), fullscreen=False)
+    presenter._ensure_window()
+    # Y was pressed during the passage, where it does nothing, and is released
+    # once the question is shown.
+    held = _fake_psychopy.KeyPress("y", 3.0)
+    presenter._keyboard.responses = [held]
+    presenter._keyboard.script = [
+        [_fake_psychopy.Release(held, 0.8)], [_fake_psychopy.KeyPress("n", 2.5)]
+    ]
+    response = presenter.ask(Question(id="q", text="Was it red?", answer=True))
+    assert (response.response, response.response_time) == (False, 2.5)
+
+
+def test_the_earliest_press_in_a_poll_answers(monkeypatch: pytest.MonkeyPatch) -> None:
+    from readsync.stimuli import Question
+    from tests import _fake_psychopy
+
+    _fake_psychopy.install(monkeypatch)
+    presenter = PsychoPyPresenter(size=(800, 600), fullscreen=False)
+    presenter._ensure_window()
+    # N was tapped and released, then Y pressed, between the same two polls.
+    presenter._keyboard.script = [
+        [_fake_psychopy.KeyPress("n", 0.5, duration=0.02), _fake_psychopy.KeyPress("y", 0.53)]
+    ]
+    response = presenter.ask(Question(id="q", text="Was it red?", answer=True))
+    assert (response.response, response.response_time) == (False, 0.5)
 
 
 @pytest.mark.parametrize("key", ["space", "y", "n"])
