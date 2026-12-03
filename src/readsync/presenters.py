@@ -6,11 +6,10 @@ reader advances with a keypress.
 
 PsychoPy is large and platform-sensitive, so it is an optional dependency
 (``pip install "readsync[present]"``) imported only when a window is opened.
-This module therefore imports without PsychoPy or a display. The passage
-drawing in ``start_passage`` and ``tick`` needs a screen, so the tests do not
-run it, and it has been run only through the example scripts. The tests cover
-the coordinate conversion and, with a stand-in for PsychoPy, the window-size
-check, the question screen and ``check_layout``.
+This module therefore imports without PsychoPy or a display. The tests run the
+presenter against a stand-in for PsychoPy, which checks what is drawn before
+each flip and which keys end each screen. Drawing on a real display, where font
+metrics and positions matter, has been run only through the example scripts.
 
 PsychoPy pixel coordinates have their origin at the centre of
 the window with the y axis pointing up, whereas interest areas use a top-left
@@ -89,7 +88,7 @@ class PsychoPyPresenter:
         try:
             from psychopy import core, visual
             from psychopy.hardware import keyboard
-        except ImportError as exc:  # pragma: no cover - needs the optional extra
+        except ImportError as exc:
             raise RuntimeError(
                 "PsychoPy is not installed. Install the 'present' extra "
                 '(pip install "readsync[present]") to run on a screen.'

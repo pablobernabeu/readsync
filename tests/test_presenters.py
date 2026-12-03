@@ -1,8 +1,9 @@
 """Tests for the PsychoPy presenter that do not need a display.
 
-The drawing path needs PsychoPy and a screen and is exercised in the lab and in
-the example script. The coordinate conversion and the lazy-import behaviour are
-pure logic and are tested here.
+They run the presenter against a stand-in for PsychoPy (tests/_fake_psychopy.py),
+which records what is drawn before each flip and filters key presses by key list,
+as PsychoPy does. Drawing on a real display, where font metrics and positions
+matter, has been run only through the example scripts.
 """
 
 from __future__ import annotations
@@ -94,3 +95,55 @@ def test_check_layout_detects_a_proportional_font(monkeypatch: pytest.MonkeyPatc
     presenter = PsychoPyPresenter(size=(800, 600), fullscreen=False)
     with pytest.raises(ValueError, match="monospaced"):
         presenter.check_layout(FixedWidthLayout(char_width=17, line_height=40))
+
+
+def test_a_passage_is_redrawn_on_every_frame_until_an_advance_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from readsync.text import FixedWidthLayout, interest_areas, tokenise
+    from tests import _fake_psychopy
+
+    _fake_psychopy.install(monkeypatch)
+    presenter = PsychoPyPresenter(size=(800, 600), fullscreen=False)
+    passage = Passage(id="p", text="a cat")
+    presenter.start_passage(passage, interest_areas(tokenise(passage.text), FixedWidthLayout()))
+    # "n" is not an advance key, so only the space bar ends the passage.
+    presenter._keyboard.script = [
+        [], [_fake_psychopy.KeyPress("n", 0.1)], [_fake_psychopy.KeyPress("space", 0.2)]
+    ]
+    done = [presenter.tick()[1] for _ in range(3)]
+    assert done == [False, False, True]
+    assert presenter._win.events == ["draw:a", "draw:cat", "flip"] * 3
+    presenter.end_passage()
+    assert presenter._win.events[-1:] == ["flip"]  # a blank screen
+    window = presenter._win
+    presenter.close()
+    assert window.closed and presenter._win is None
+
+
+def test_a_prompt_stays_drawn_until_an_advance_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    from tests import _fake_psychopy
+
+    _fake_psychopy.install(monkeypatch)
+    presenter = PsychoPyPresenter(size=(800, 600), fullscreen=False)
+    presenter._ensure_window()
+    presenter._keyboard.script = [
+        [_fake_psychopy.KeyPress("y", 0.1)], [], [_fake_psychopy.KeyPress("space", 0.3)]
+    ]
+    presenter.show_prompt("Who left?")
+    assert presenter._win.events == ["draw:Who left?", "flip"] * 3
+    assert presenter._keyboard.script == []
+
+
+def test_a_question_ignores_keys_other_than_y_and_n(monkeypatch: pytest.MonkeyPatch) -> None:
+    from readsync.stimuli import Question
+    from tests import _fake_psychopy
+
+    _fake_psychopy.install(monkeypatch)
+    presenter = PsychoPyPresenter(size=(800, 600), fullscreen=False)
+    presenter._ensure_window()
+    presenter._keyboard.script = [
+        [_fake_psychopy.KeyPress("x", 0.3)], [_fake_psychopy.KeyPress("y", 0.9)]
+    ]
+    response = presenter.ask(Question(id="q", text="Was it red?", answer=True))
+    assert (response.response_time, response.response) == (0.9, True)

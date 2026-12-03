@@ -1,7 +1,8 @@
 """A minimal stand-in for the parts of PsychoPy that the presenter uses.
 
 It records draws and flips, so tests can check what would be on screen at each
-flip without a display.
+flip without a display. Its keyboard returns scripted key presses, filtered by
+key list as PsychoPy's are.
 """
 
 from __future__ import annotations
@@ -68,8 +69,18 @@ class Keyboard:
     def clearEvents(self) -> None:
         return None
 
-    def getKeys(self, keys: list[str], waitRelease: bool = False) -> list[KeyPress]:
-        return self.script.pop(0) if self.script else []
+    def getKeys(
+        self, keyList: list[str] | None = None, waitRelease: bool = True
+    ) -> list[KeyPress]:
+        """Return the next scripted presses that are in ``keyList``, as PsychoPy does.
+
+        A poll after the script has run out fails the test: a presenter waiting
+        for a key that the list filters out would otherwise poll indefinitely.
+        """
+        if not self.script:
+            raise AssertionError("the presenter polled after the scripted key presses ran out")
+        presses = self.script.pop(0)
+        return [press for press in presses if not keyList or press.name in keyList]
 
 
 def install(monkeypatch: Any, *, actual_size: tuple[int, int] | None = None) -> None:
