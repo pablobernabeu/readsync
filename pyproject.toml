@@ -80,7 +80,8 @@ packages = ["src/readsync"]
 # working tree therefore stay out of it: an EyeLink data file from a session, or
 # the MediaPipe runtime and model that the browser demo fetches, which only
 # web-demo/.gitignore excludes and hatchling does not read. From the demo, it takes
-# the gaze code with its tests and the stimulus copy that a Python test compares.
+# the gaze code with its tests. It also takes the stimulus copy and the asset
+# manifest, which Python tests compare with the package.
 [tool.hatch.build.targets.sdist]
 include = [
   "/src",
@@ -91,6 +92,7 @@ include = [
   "/web-demo/package.json",
   "/web-demo/public/js",
   "/web-demo/public/stimuli",
+  "/web-demo/scripts/assets-manifest.mjs",
   "/web-demo/test",
   "/ARCHITECTURE.md",
   "/CHANGELOG.md",
