@@ -62,6 +62,23 @@ def test_a_marker_refuses_a_trigger_code_outside_one_byte(code: object) -> None:
         Marker("passage_onset", 0.0, code=code)  # type: ignore[arg-type]
 
 
+def test_eyelink_sink_follows_a_coded_marker_with_a_trigger_message() -> None:
+    tracker = _RecordingTracker()
+    sink = EyeLinkMarkerSink(tracker)
+    sink.send(Marker("passage_onset", 0.0, {"passage": "p1"}, code=10))
+    sink.send(Marker("word_enter", 0.1, {"passage": "p1", "word": 2}))
+    # The code has a message of its own, so cutting a long marker never cuts it.
+    sink.send(Marker("passage_offset", 2.0, {"passage": "x" * 300}, code=11))
+    assert tracker.messages == [
+        "passage_onset passage=p1",
+        "TRIGGER 10",
+        "word_enter passage=p1 word=2",
+        f"passage_offset passage={'x' * 300}"[:EYELINK_MESSAGE_LIMIT],
+        "TRIGGER 11",
+    ]
+    assert [marker.code for marker in sink.markers] == [10, None, 11]
+
+
 def test_multi_sink_sends_each_marker_to_every_sink_in_order() -> None:
     from readsync.markers import MultiMarkerSink, NullMarkerSink
 

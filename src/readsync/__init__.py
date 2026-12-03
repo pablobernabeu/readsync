@@ -14,6 +14,7 @@ from .export import events_to_csv, interest_areas_to_csv, log_to_csv
 from .markers import (
     CODED_LABELS,
     DEFAULT_TRIGGER_CODES,
+    TRIGGER_KEYWORD,
     EyeLinkMarkerSink,
     LSLMarkerSink,
     Marker,
@@ -109,6 +110,7 @@ __all__ = [
     "MultiMarkerSink",
     "LSLMarkerSink",
     "EyeLinkMarkerSink",
+    "TRIGGER_KEYWORD",
     "CODED_LABELS",
     "DEFAULT_TRIGGER_CODES",
     "check_trigger_codes",

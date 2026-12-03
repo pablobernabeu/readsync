@@ -20,6 +20,7 @@ from typing import Any, Protocol, runtime_checkable
 __all__ = [
     "CODED_LABELS",
     "DEFAULT_TRIGGER_CODES",
+    "TRIGGER_KEYWORD",
     "EyeLinkMarkerSink",
     "LSLMarkerSink",
     "Marker",
@@ -40,6 +41,13 @@ EYELINK_MESSAGE_LIMIT = 128
 
 # Marker fields that identify the event, written before the others.
 _IDENTIFIERS = ("passage", "word", "region", "question")
+
+# The word that starts the EyeLink message carrying a marker's trigger code.
+# EYE-EEG's parseeyelink reads a code only from a message whose text starts with
+# the keyword given as its third argument, so no time offset may precede it. It
+# also leaves every message that contains the keyword out of its other
+# messages, so the marker's own message is sent separately.
+TRIGGER_KEYWORD = "TRIGGER"
 
 # The marker labels that can carry a trigger code. Word and region markers have
 # none. They mark the first polled sample on a word, which may fall during a
@@ -232,7 +240,9 @@ class EyeLinkMarkerSink:
     needs no hardware to import or test. Markers are also kept in memory for
     cross-checking against the data file. Messages are capped at
     :data:`EYELINK_MESSAGE_LIMIT` characters, and the in-memory copy keeps the
-    full marker.
+    full marker. A marker with a trigger code is followed by a second message
+    that holds :data:`TRIGGER_KEYWORD` and the code, such as ``TRIGGER 10``,
+    which EYE-EEG's ``parseeyelink`` reads when it is given that keyword.
     """
 
     def __init__(self, tracker: Any) -> None:
@@ -242,6 +252,8 @@ class EyeLinkMarkerSink:
     def send(self, marker: Marker) -> None:
         self.markers.append(marker)
         self._tracker.send_message(marker.message()[:EYELINK_MESSAGE_LIMIT])
+        if marker.code is not None:
+            self._tracker.send_message(f"{TRIGGER_KEYWORD} {marker.code}")
 
 
 class MultiMarkerSink:

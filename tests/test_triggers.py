@@ -1,9 +1,13 @@
-"""Tests of the default trigger codes and the check of a table of codes."""
+"""Tests of the trigger codes, the sinks that send them and EYE-EEG's reading of them.
+
+The EyeLink is replaced by a stand-in that records each message.
+"""
 
 from __future__ import annotations
 
 import enum
 import re
+import time
 
 import pytest
 
@@ -11,8 +15,31 @@ import readsync
 from readsync.markers import (
     CODED_LABELS,
     DEFAULT_TRIGGER_CODES,
+    TRIGGER_KEYWORD,
+    EyeLinkMarkerSink,
+    Marker,
     check_trigger_codes,
 )
+
+# The expression that EYE-EEG 1.01's parseeyelink applies to each message line of
+# an ASC file when it is given a keyword: ['MSG\s(\d+)\s+', keyword, '\s?(\d+)'].
+_EYE_EEG = re.compile(r"MSG\s(\d+)\s+" + TRIGGER_KEYWORD + r"\s?(\d+)")
+
+Calls = list[tuple[str, object, float]]
+
+
+class _Tracker:
+    """Stands in for EyeLinkTracker, recording each message with its time."""
+
+    def __init__(self, calls: Calls) -> None:
+        self.calls = calls
+
+    def send_message(self, text: str) -> None:
+        self.calls.append(("msg", text, time.perf_counter()))
+
+
+def _values(calls: Calls) -> list[object]:
+    return [value for _, value, _ in calls]
 
 
 def test_the_default_codes_pass_the_check_and_cannot_be_changed() -> None:
@@ -66,9 +93,23 @@ def test_the_checked_table_is_a_copy_that_holds_plain_integers() -> None:
     assert check_trigger_codes({}) == {}
 
 
+def test_eye_eeg_reads_the_code_from_the_trigger_message_alone() -> None:
+    calls: Calls = []
+    sink = EyeLinkMarkerSink(_Tracker(calls))
+    sink.send(Marker("passage_onset", 0.0, {"passage": "p01h"}, code=10))
+    sink.send(Marker("word_enter", 0.1, {"passage": "p01h", "word": 12}))
+    sink.send(Marker("response", 2.0, {"passage": "p01h", "question": "q1"}, code=30))
+    # edf2asc writes a message as MSG, a tab, the time on the EyeLink's clock
+    # and the text.
+    lines = [f"MSG\t{2050 + i} {text}" for i, text in enumerate(_values(calls))]
+    assert [_EYE_EEG.findall(line) for line in lines] == [
+        [], [("2051", "10")], [], [], [("2054", "30")],
+    ]
+
+
 def test_the_trigger_names_are_exported_by_the_package() -> None:
     for name in (
-        "CODED_LABELS", "DEFAULT_TRIGGER_CODES", "check_trigger_codes",
+        "TRIGGER_KEYWORD", "CODED_LABELS", "DEFAULT_TRIGGER_CODES", "check_trigger_codes",
     ):
         assert name in readsync.__all__
         assert getattr(readsync, name) is getattr(readsync.markers, name)
