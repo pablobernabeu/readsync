@@ -109,7 +109,7 @@ def test_multi_sink_accepts_only_sinks_that_can_receive_markers() -> None:
         with pytest.raises(TypeError, match="with a send method"):
             MultiMarkerSink(NullMarkerSink(), wrong)
     # A sink class that was never instantiated has a send that needs an instance.
-    with pytest.raises(TypeError, match="the class NullMarkerSink, whose send method needs"):
+    with pytest.raises(TypeError, match=r"the class NullMarkerSink\. Pass an instance"):
         MultiMarkerSink(NullMarkerSink(), NullMarkerSink)
 
     received: list[str] = []
