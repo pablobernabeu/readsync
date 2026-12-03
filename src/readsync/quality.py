@@ -216,6 +216,12 @@ def session_quality(
             error = event.get("error")
             drift_errors.append(float(error) if error is not None else None)
         elif kind == "passage_onset":
+            if current is not None:
+                passages.append(
+                    _passage_quality(
+                        current, onset, gaze, offset=None, expected_rate_hz=expected_rate_hz
+                    )
+                )
             current = str(event.get("passage"))
             onset = float(event.get("t", 0.0))
             gaze = []

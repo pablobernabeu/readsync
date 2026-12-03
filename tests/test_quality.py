@@ -259,3 +259,15 @@ def test_frame_jitter_at_the_right_rate_is_not_refused() -> None:
         {"type": "passage_offset", "t": times[-1], "passage": "p1"},
     ]
     assert session_quality(events, expected_rate_hz=60).sample_loss == 0.0
+
+
+def test_a_passage_left_open_by_the_next_onset_is_reported_incomplete() -> None:
+    events = [
+        {"type": "passage_onset", "t": 0.0, "passage": "p1"},
+        {"type": "gaze", "t": 0.0, "tracker_t": 0.0, "x": 1.0, "y": 1.0, "valid": True},
+        {"type": "passage_onset", "t": 1.0, "passage": "p2"},
+        {"type": "passage_offset", "t": 2.0, "passage": "p2"},
+    ]
+    report = session_quality(events)
+    assert [(p.passage, p.complete) for p in report.passages] == [("p1", False), ("p2", True)]
+    assert report.n_samples == 1
