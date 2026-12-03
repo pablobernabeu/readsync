@@ -83,10 +83,10 @@ packages = ["src/readsync"]
 # MediaPipe runtime and model that the browser demo fetches. Only the demo's own
 # .gitignore excludes those, and hatchling reads only the top-level one, whose rules
 # keep EyeLink files, logs and the data/ and export/ folders out of the listed
-# folders. From the demo, it takes the gaze code with its tests. It also takes the
-# copy of the frequency set, which a Python test compares with stimuli/, and the
-# asset manifest, which a Python test compares with the webcam module's model URL
-# and digest.
+# folders. From the demo, it takes the README, which the main README links to, and
+# the gaze code with its tests. It also takes the copy of the frequency set, which a
+# Python test compares with stimuli/, and the asset manifest, which a Python test
+# compares with the webcam module's model URL and digest.
 [tool.hatch.build.targets.sdist]
 include = [
   "/src",
@@ -94,6 +94,7 @@ include = [
   "/examples",
   "/stimuli",
   "/models/README.md",
+  "/web-demo/README.md",
   "/web-demo/package.json",
   "/web-demo/public/js",
   "/web-demo/public/stimuli",
