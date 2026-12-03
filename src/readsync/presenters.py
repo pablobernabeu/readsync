@@ -2,15 +2,14 @@
 
 ``PsychoPyPresenter`` implements the :class:`readsync.session.Presenter` protocol
 over a PsychoPy window. Each word is drawn centred on its interest area, and the
-reader advances with a keypress.
+reader advances with a keypress. The experimenter stops the session with Escape.
 
 PsychoPy is large and platform-sensitive, so it is an optional dependency
 (``pip install "readsync[present]"``) imported only when a window is opened.
-This module therefore imports without PsychoPy or a display. The passage
-drawing in ``start_passage`` and ``tick`` needs a screen, so the tests do not
-run it, and it has been run only through the example scripts. The tests cover
-the coordinate conversion and, with a stand-in for PsychoPy, the window-size
-check, the question screen and ``check_layout``.
+This module therefore imports without PsychoPy or a display. The tests run the
+presenter against a stand-in for PsychoPy and check what is drawn before each
+flip and which keys end each screen. Drawing on a real display, where font
+metrics and positions matter, has been run only through the example scripts.
 
 PsychoPy pixel coordinates have their origin at the centre of
 the window with the y axis pointing up, whereas interest areas use a top-left
@@ -22,9 +21,10 @@ set them from the font once per display. The defaults are a starting point.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any
 
-from .session import QuestionResponse
+from .session import QuestionResponse, SessionAborted
 from .stimuli import Question
 from .text import FixedWidthLayout, InterestArea, Passage
 
@@ -37,10 +37,13 @@ class PsychoPyPresenter:
     Parameters
     ----------
     size:
-        Window size in pixels. Interest areas are in this window's pixels, so with
-        an eye-tracker the window must be full screen at the display's
-        resolution, and the tracker's ``screen_size`` must be the same. Opening a
-        window of any other size raises ``RuntimeError``.
+        Window size in PsychoPy's pixels. Interest areas are in this window's
+        pixels, so with an eye-tracker the window must be full screen at the
+        display's resolution, and the tracker's ``screen_size`` must be the
+        same. Opening a window of any other size raises ``RuntimeError``. On a
+        Retina display, PsychoPy's pixels are points, each two of the display's
+        pixels wide. Full screen then needs the resolution that the display
+        looks like in System Settings, and its native resolution is refused.
     fullscreen:
         Run full screen. Use ``False`` for development on a windowed display.
     font:
@@ -50,11 +53,26 @@ class PsychoPyPresenter:
         height. Use :meth:`check_layout` to confirm that the font's character
         width at this height matches the layout's ``char_width``.
     advance_keys:
-        Keys that end a passage. Defaults to the space bar.
+        Keys that end a passage, as a tuple of PsychoPy key names. Defaults to
+        the space bar. A string raises ``TypeError``, as for ``quit_keys``.
+    quit_keys:
+        Keys that stop the session during a passage, a prompt or a question by
+        raising :class:`readsync.session.SessionAborted`. The session then
+        closes as after any other error and raises it again for the script.
+        Defaults to Escape. Keys pressed during calibration and the drift
+        checks go to the tracker, and the presenter clears them before each
+        screen, so they do not stop the session. A key that also advances or
+        answers a question raises ``ValueError``. A string, such as
+        ``("escape")`` without its comma, raises ``TypeError``, because each
+        of its letters would be taken for a key.
     background, text_color:
         Colours, named or as PsychoPy colour values.
     monitor:
         The name of the PsychoPy monitor profile.
+
+    Once the window is open, ``refresh_hz`` is the display's refresh rate as
+    PsychoPy measured it, rounded to two decimals, or ``None`` when PsychoPy
+    could not measure a stable rate.
     """
 
     def __init__(
@@ -64,6 +82,7 @@ class PsychoPyPresenter:
         fullscreen: bool = True,
         font: str = "Consolas",
         advance_keys: tuple[str, ...] = ("space",),
+        quit_keys: tuple[str, ...] = ("escape",),
         background: str = "white",
         text_color: str = "black",
         monitor: str = "testMonitor",
@@ -72,28 +91,48 @@ class PsychoPyPresenter:
         self.size = size
         self.fullscreen = fullscreen
         self.font = font
+        for name, keys in (("advance_keys", advance_keys), ("quit_keys", quit_keys)):
+            if isinstance(keys, str):
+                raise TypeError(f"{name} must be a tuple of key names, such as ({keys!r},)")
+        clash = sorted(set(quit_keys) & {*advance_keys, "y", "n"})
+        if clash:
+            raise ValueError(
+                f"{', '.join(clash)} cannot stop the session, because a quit key must "
+                "not also advance a passage or answer a question"
+            )
         self.advance_keys = advance_keys
+        self.quit_keys = quit_keys
         self.background = background
         self.text_color = text_color
         self.monitor = monitor
         self.letter_height = letter_height
+        self.refresh_hz: float | None = None
+        self._psychopy_version: str | None = None
+        self._dropped_at_start: int | None = None
         self._win: Any = None
         self._clock: Any = None
         self._keyboard: Any = None
         self._visual: Any = None
         self._stims: list[Any] = []
+        # The presses already returned, or held when a screen began, keyed by
+        # identity, because PsychoPy's key presses compare equal by name and
+        # cannot be hashed.
+        self._noted: dict[int, Any] = {}
 
     def _ensure_window(self) -> None:
         if self._win is not None:
             return
         try:
+            import psychopy
             from psychopy import core, visual
             from psychopy.hardware import keyboard
-        except ImportError as exc:  # pragma: no cover - needs the optional extra
+        except ImportError as exc:
             raise RuntimeError(
                 "PsychoPy is not installed. Install the 'present' extra "
                 '(pip install "readsync[present]") to run on a screen.'
             ) from exc
+        version = getattr(psychopy, "__version__", None)
+        self._psychopy_version = version if isinstance(version, str) else None
         self._visual = visual
         self._win = visual.Window(
             size=list(self.size),
@@ -102,19 +141,35 @@ class PsychoPyPresenter:
             color=self.background,
             monitor=self.monitor,
             allowGUI=not self.fullscreen,
-            # On high-density (Retina) displays, a pixel then stays one screen
-            # pixel, so the window's size matches the requested size.
-            useRetina=False,
+            # The refresh rate is measured below, once the window has the right
+            # size, so that PsychoPy measures it only once.
+            checkTiming=False,
         )
-        actual = tuple(int(round(v)) for v in self._win.size)
+        # On a Retina display, win.size counts the display's pixels, two to a
+        # point, while PsychoPy draws a pix unit one point wide. The window is
+        # therefore measured in the units that the words are drawn in.
+        scale = 2 if self._win.useRetina else 1
+        actual = tuple(int(round(v / scale)) for v in self._win.size)
         if actual != tuple(self.size):
             self._win.close()
             self._win = None
             raise RuntimeError(
                 f"the window opened at {actual[0]}x{actual[1]} pixels, not the "
                 f"requested {self.size[0]}x{self.size[1]}, so words would be drawn "
-                "away from their interest areas. Set size to the display's resolution."
+                "away from their interest areas. Set size to the display's resolution, "
+                "which on a Retina display is the resolution it looks like, in points."
             )
+        # The session polls the tracker once per frame, so the refresh rate
+        # bounds the rate of the gaze in the log.
+        rate = self._win.getActualFrameRate()
+        self.refresh_hz = None if rate is None else round(float(rate), 2)
+        # With checkTiming off, PsychoPy opens the window with a frame period
+        # of 1/60 s. The period is set here from the rate just measured, and
+        # stays 1/60 s when none was measured. As in PsychoPy, a flip more than
+        # 1.2 periods after the previous one counts as a dropped frame.
+        period = 1.0 / 60 if rate is None else 1.0 / float(rate)
+        self._win.monitorFramePeriod = period
+        self._win.refreshThreshold = 1.2 * period
         self._clock = core.Clock()
         self._keyboard = keyboard.Keyboard()
 
@@ -142,30 +197,92 @@ class PsychoPyPresenter:
             )
             for area in areas
         ]
-        self._keyboard.clearEvents()
+        self._clear_keys()
+        # Frame intervals are recorded during passages only, so that the time
+        # between passages does not count as dropped frames.
+        self._win.recordFrameIntervals = True
+        self._dropped_at_start = int(self._win.nDroppedFrames)
 
     def tick(self) -> tuple[float, bool]:
         for stim in self._stims:
             stim.draw()
         self._win.flip()
         t = float(self._clock.getTime())
-        keys = self._keyboard.getKeys(list(self.advance_keys), waitRelease=False)
-        return t, len(keys) > 0
+        return t, len(self._keys(self.advance_keys)) > 0
 
     def end_passage(self) -> None:
         self._stims = []
         if self._win is not None:
+            self._win.recordFrameIntervals = False
             self._win.flip()
 
+    def dropped_frames(self) -> int | None:
+        """The frames dropped since :meth:`start_passage`, or ``None`` if unknown.
+
+        PsychoPy counts a frame as dropped when it is flipped more than 1.2
+        refresh periods after the previous one. Without a measured refresh
+        rate, that period is a guess, so ``None`` is returned, as it is before
+        the first passage.
+        """
+        if self._win is None or self.refresh_hz is None or self._dropped_at_start is None:
+            return None
+        return int(self._win.nDroppedFrames) - self._dropped_at_start
+
     def describe(self) -> dict[str, object]:
-        """The settings the session records with its start."""
+        """The settings the session records with its start.
+
+        ``psychopy`` is PsychoPy's version and ``refresh_hz`` the measured
+        refresh rate. Both are ``None`` until the window opens.
+        """
         return {
             "presenter": "psychopy",
+            "psychopy": self._psychopy_version,
             "size": list(self.size),
             "fullscreen": self.fullscreen,
+            "refresh_hz": self.refresh_hz,
             "font": self.font,
             "letter_height": self.letter_height,
+            "quit_keys": list(self.quit_keys),
         }
+
+    def _clear_keys(self) -> None:
+        """Discard the presses made before a new screen.
+
+        PsychoPy keeps a press that is still held when its events are cleared
+        and returns it once the key is released. The presses held now, such as
+        the space bar that accepted a drift check, are noted first, so that
+        their releases are not taken for new presses.
+        """
+        for key in self._keyboard.getKeys(waitRelease=False, clear=False):
+            self._noted[id(key)] = key
+        self._keyboard.clearEvents()
+
+    def _keys(self, wanted: Sequence[str]) -> list[Any]:
+        """The presses of the ``wanted`` keys since the last poll, earliest first.
+
+        A key pressed and released between two polls counts too. Raises
+        :class:`SessionAborted` when a quit key was pressed.
+        """
+        names = [*wanted, *self.quit_keys]
+        keys: list[Any] = self._keyboard.getKeys(keyList=names, waitRelease=False)
+        for key in keys:
+            self._noted[id(key)] = key
+        # Since 2024.1, PsychoPy's waitRelease=False leaves out a press whose
+        # release arrived before the poll, such as a brief tap during a slow
+        # frame. Released presses are therefore fetched too. A press noted
+        # earlier comes back once more when its key is released, and is skipped.
+        keys += [
+            key
+            for key in self._keyboard.getKeys(keyList=names, waitRelease=True)
+            if self._noted.pop(id(key), None) is not key
+        ]
+        # Held presses are listed first, but a released tap can have come
+        # before them.
+        keys.sort(key=lambda key: key.tDown)
+        for key in keys:
+            if key.name in self.quit_keys:
+                raise SessionAborted(f"the experimenter pressed {key.name} to stop the session")
+        return keys
 
     def _letter_height(self, line_height: float) -> float:
         return self.letter_height if self.letter_height is not None else 0.7 * line_height
@@ -237,13 +354,13 @@ class PsychoPyPresenter:
         if on_flip is not None:
             self._win.callOnFlip(on_flip)
         self._win.flip()
-        self._keyboard.clearEvents()
+        self._clear_keys()
         return stim
 
     def show_prompt(self, text: str) -> float:
         """Show a question before its passage and wait for the advance key."""
         stim = self._text_screen(text)
-        while not self._keyboard.getKeys(list(self.advance_keys), waitRelease=False):
+        while not self._keys(self.advance_keys):
             stim.draw()
             self._win.flip()
         return float(self._clock.getTime())
@@ -263,7 +380,7 @@ class PsychoPyPresenter:
         )
         onset = float(self._clock.getTime())
         while True:
-            keys = self._keyboard.getKeys(["y", "n"], waitRelease=False)
+            keys = self._keys(("y", "n"))
             if keys:
                 key = keys[0]
                 return QuestionResponse(
