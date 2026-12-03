@@ -12,16 +12,21 @@ from __future__ import annotations
 
 import inspect
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass, field
+from types import MappingProxyType
 from typing import Any, Protocol, runtime_checkable
 
 __all__ = [
+    "CODED_LABELS",
+    "DEFAULT_TRIGGER_CODES",
     "EyeLinkMarkerSink",
     "LSLMarkerSink",
     "Marker",
     "MarkerSink",
     "MultiMarkerSink",
     "NullMarkerSink",
+    "check_trigger_codes",
 ]
 
 _UNSAFE = re.compile(r"[\s=]+")
@@ -36,6 +41,58 @@ EYELINK_MESSAGE_LIMIT = 128
 # Marker fields that identify the event, written before the others.
 _IDENTIFIERS = ("passage", "word", "region", "question")
 
+# The marker labels that can carry a trigger code. Word and region markers have
+# none. They mark the first polled sample on a word, which may fall during a
+# saccade, and analyses locked to fixations take the fixations from the
+# tracker's data file. A pulse at every word would also hold up the display loop.
+CODED_LABELS = ("passage_onset", "passage_offset", "prompt", "response")
+
+# Read-only, so that no script can change the defaults of every later session.
+DEFAULT_TRIGGER_CODES: Mapping[str, int] = MappingProxyType(
+    {"passage_onset": 10, "passage_offset": 11, "prompt": 20, "response": 30}
+)
+
+
+def _check_code(code: object, name: str) -> int:
+    """Return ``code`` as an ``int`` if it is an integer from 1 to 255, or raise ``ValueError``."""
+    # A trigger line rests at 0 between pulses, and a parallel port has eight data
+    # lines. True and False are integers to Python, and liblsl would send True as 1.
+    if isinstance(code, bool) or not isinstance(code, int) or not 1 <= code <= 255:
+        raise ValueError(f"{name} must be an integer from 1 to 255, got {code!r}")
+    return int(code)
+
+
+def check_trigger_codes(codes: Mapping[str, int]) -> dict[str, int]:
+    """Return a checked copy of a table of trigger codes by marker label.
+
+    Only the labels in :data:`CODED_LABELS` can have codes. Each code must be
+    an integer from 1 to 255, and no two labels may share a code, so that a
+    code names one kind of event. A table that breaks these rules raises
+    ``ValueError``, which names the label at fault, and anything other than a
+    mapping raises ``TypeError``. An empty table is valid and gives no codes.
+    The copy holds plain integers, in the order given.
+    """
+    if not isinstance(codes, Mapping):
+        raise TypeError(
+            f"trigger codes must be a mapping of marker labels to codes, got {codes!r}"
+        )
+    checked: dict[str, int] = {}
+    labels: dict[int, str] = {}
+    for label, code in codes.items():
+        if label not in CODED_LABELS:
+            allowed = ", ".join(CODED_LABELS[:-1]) + " and " + CODED_LABELS[-1]
+            raise ValueError(
+                f"{label!r} cannot have a trigger code. The labels that can are {allowed}."
+            )
+        checked[label] = _check_code(code, f"the trigger code of {label!r}")
+        first = labels.setdefault(checked[label], label)
+        if first != label:
+            raise ValueError(
+                f"{first!r} and {label!r} share the trigger code {checked[label]}, "
+                "so the code would not tell their events apart"
+            )
+    return checked
+
 
 def _token(value: Any) -> str:
     """One whitespace- and ``=``-free token for the ``key=value`` message format."""
@@ -46,11 +103,19 @@ def _token(value: Any) -> str:
 class Marker:
     """A labelled event. ``t`` is seconds from session start, and ``meta`` carries
     structured detail such as the passage id, the word index or the region id
-    and its layer."""
+    and its layer. ``code`` is the event's trigger code, an integer from 1 to
+    255, or ``None`` for an event without one. Any other value raises
+    ``ValueError``. :meth:`message` leaves the code out, and the sinks that
+    carry codes send each one apart from the message."""
 
     label: str
     t: float
     meta: dict[str, Any] = field(default_factory=dict)
+    code: int | None = None
+
+    def __post_init__(self) -> None:
+        if self.code is not None:
+            _check_code(self.code, "a marker's trigger code")
 
     def message(self) -> str:
         """The marker as one line for a hardware stream.
@@ -80,7 +145,8 @@ class MarkerSink(Protocol):
     the presenter returns from showing the prompt or taking the answer. The
     session waits for ``send`` to return, so it should return quickly, and an
     exception from it stops the session. :meth:`Marker.message` gives the
-    one-line form that the EyeLink and Lab Streaming Layer sinks send.
+    one-line form that ``EyeLinkMarkerSink`` and ``LSLMarkerSink`` send, and
+    ``Marker.code`` holds the event's trigger code, if it has one.
     """
 
     def send(self, marker: Marker) -> None: ...

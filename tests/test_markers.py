@@ -48,6 +48,20 @@ def test_eyelink_sink_caps_the_message_length() -> None:
     assert len(sink.markers[0].meta["passage"]) == 300
 
 
+def test_a_marker_carries_a_trigger_code_that_its_message_leaves_out() -> None:
+    coded = Marker("passage_onset", 1.0, {"passage": "p1"}, code=10)
+    assert coded.code == 10
+    assert coded.message() == "passage_onset passage=p1"
+    assert Marker("passage_onset", 1.0, {"passage": "p1"}).code is None
+    assert [Marker("response", 0.0, code=code).code for code in (1, 255)] == [1, 255]
+
+
+@pytest.mark.parametrize("code", [0, 256, -10, True, 10.0, "10"])
+def test_a_marker_refuses_a_trigger_code_outside_one_byte(code: object) -> None:
+    with pytest.raises(ValueError, match="trigger code must be an integer from 1 to 255"):
+        Marker("passage_onset", 0.0, code=code)  # type: ignore[arg-type]
+
+
 def test_multi_sink_sends_each_marker_to_every_sink_in_order() -> None:
     from readsync.markers import MultiMarkerSink, NullMarkerSink
 
