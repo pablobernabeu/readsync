@@ -177,10 +177,17 @@ def _check_placeable(word: Word) -> None:
     """
     for ch in word.text:
         if unicodedata.category(ch)[0] in "MC" or unicodedata.east_asian_width(ch) in "WF":
+            # NFC helps only where it joins a mark to the letter before it, and
+            # the loaders have already applied it.
+            remedy = (
+                "Put the text in Unicode NFC form or remove the character"
+                if unicodedata.normalize("NFC", word.text) != word.text
+                else "Remove the character"
+            )
             raise ValueError(
                 f"word {word.text!r} contains U+{ord(ch):04X} "
                 f"({unicodedata.name(ch, 'unnamed')}), which does not take one cell of a "
-                "fixed-width line; put the text in Unicode NFC form or remove the character"
+                f"fixed-width line. {remedy}."
             )
 
 

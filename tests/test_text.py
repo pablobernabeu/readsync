@@ -98,6 +98,18 @@ def test_characters_that_do_not_take_one_cell_are_refused(text: str, code_point:
         interest_areas(tokenise(text), FixedWidthLayout())
 
 
+@pytest.mark.parametrize(
+    ("text", "remedy"),
+    [
+        ("cafe\u0301", "Put the text in Unicode NFC form or remove the character."),
+        ("co\u00adoperate", "Remove the character."),  # NFC leaves a soft hyphen in place
+    ],
+)
+def test_the_error_suggests_nfc_only_where_nfc_would_help(text: str, remedy: str) -> None:
+    with pytest.raises(ValueError, match=re.escape(f"line. {remedy}")):
+        interest_areas(tokenise(text), FixedWidthLayout())
+
+
 def test_regions_at_returns_every_region_containing_the_word() -> None:
     sentence = Region(id="s1", start=0, end=6, layer="syntax")
     target = Region(id="t1", start=2, end=3, layer="vocabulary")
