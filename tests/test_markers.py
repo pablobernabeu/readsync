@@ -62,6 +62,13 @@ def test_a_marker_refuses_a_trigger_code_outside_one_byte(code: object) -> None:
         Marker("passage_onset", 0.0, code=code)  # type: ignore[arg-type]
 
 
+def test_a_marker_stores_a_numpy_code_as_a_plain_integer() -> None:
+    np = pytest.importorskip("numpy")
+    code = Marker("passage_onset", 0.0, code=np.int32(10)).code
+    assert code == 10
+    assert type(code) is int
+
+
 def test_eyelink_sink_follows_a_coded_marker_with_a_trigger_message() -> None:
     tracker = _RecordingTracker()
     sink = EyeLinkMarkerSink(tracker)

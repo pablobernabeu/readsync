@@ -19,6 +19,7 @@ message, ``LSLCodeSink`` sends the code on a stream of integers and
 from __future__ import annotations
 
 import inspect
+import numbers
 import re
 import time
 from collections.abc import Mapping
@@ -76,7 +77,12 @@ def _check_code(code: object, name: str) -> int:
     """Return ``code`` as an ``int`` if it is an integer from 1 to 255, or raise ``ValueError``."""
     # A trigger line rests at 0 between pulses, and a parallel port has eight data
     # lines. True and False are integers to Python, and liblsl would send True as 1.
-    if isinstance(code, bool) or not isinstance(code, int) or not 1 <= code <= 255:
+    # A code read with NumPy or pandas may be a NumPy integer, which is not an int.
+    if (
+        isinstance(code, bool)
+        or not isinstance(code, numbers.Integral)
+        or not 1 <= int(code) <= 255
+    ):
         raise ValueError(f"{name} must be an integer from 1 to 255, got {code!r}")
     return int(code)
 
@@ -86,10 +92,11 @@ def check_trigger_codes(codes: Mapping[str, int]) -> dict[str, int]:
 
     Only the labels in :data:`CODED_LABELS` can have codes. Each code must be
     an integer from 1 to 255, and no two labels may share a code, so that a
-    code names one kind of event. A table that breaks these rules raises
+    code names one kind of event. NumPy's integers count as integers, but
+    ``True`` and ``False`` do not. A table that breaks these rules raises
     ``ValueError``, which names the label at fault, and anything other than a
     mapping raises ``TypeError``. An empty table is valid and gives no codes.
-    The copy holds plain integers, in the order given.
+    The copy holds each code as an ``int``, in the order given.
     """
     if not isinstance(codes, Mapping):
         raise TypeError(
@@ -124,8 +131,9 @@ class Marker:
     structured detail such as the passage id, the word index or the region id
     and its layer. ``code`` is the event's trigger code, an integer from 1 to
     255, or ``None`` for an event without one. Any other value raises
-    ``ValueError``. :meth:`message` leaves the code out, and the sinks that
-    carry codes send each one apart from the message."""
+    ``ValueError``. A NumPy integer is stored as an ``int``. :meth:`message`
+    leaves the code out, and the sinks that carry codes send each one apart
+    from the message."""
 
     label: str
     t: float
@@ -134,7 +142,9 @@ class Marker:
 
     def __post_init__(self) -> None:
         if self.code is not None:
-            _check_code(self.code, "a marker's trigger code")
+            # PsychoPy's parallel port on Windows passes the code to C without
+            # declaring its type, and ctypes refuses a NumPy integer there.
+            object.__setattr__(self, "code", _check_code(self.code, "a marker's trigger code"))
 
     def message(self) -> str:
         """The marker as one line for a hardware stream.
@@ -279,6 +289,19 @@ def _wait_until(deadline: float) -> None:
         pass
 
 
+def _check_pulse(pulse_s: object) -> float:
+    """Return ``pulse_s`` as a ``float`` if ``0 < pulse_s < 1``, or raise ``ValueError``."""
+    # A pulse of a second or more would stop the display for as long at every
+    # coded marker, and such a value is most likely a number of milliseconds. A
+    # duration read with NumPy may be a float32, which is not a float.
+    if not isinstance(pulse_s, numbers.Real) or not 0 < float(pulse_s) < 1:
+        raise ValueError(
+            "pulse_s must be a duration in seconds, greater than 0 and less than 1, "
+            f"got {pulse_s!r}"
+        )
+    return float(pulse_s)
+
+
 class TTLMarkerSink:
     """Send the trigger code of each coded marker as a pulse on a parallel port.
 
@@ -310,15 +333,8 @@ class TTLMarkerSink:
                 "port must have a setData method, as psychopy.parallel.ParallelPort "
                 f"has, got {port!r}"
             )
-        # A pulse of a second or more would stop the display for as long at every
-        # coded marker, and such a value is most likely a number of milliseconds.
-        if not isinstance(pulse_s, (int, float)) or not 0 < pulse_s < 1:
-            raise ValueError(
-                "pulse_s must be a duration in seconds, greater than 0 and less than 1, "
-                f"got {pulse_s!r}"
-            )
+        self._pulse_s = _check_pulse(pulse_s)
         self._port = port
-        self._pulse_s = float(pulse_s)
         port.setData(0)
         self._ready_at = time.perf_counter() + self._pulse_s
 

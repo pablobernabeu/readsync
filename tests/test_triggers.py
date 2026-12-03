@@ -171,6 +171,16 @@ def test_the_checked_table_is_a_copy_that_holds_plain_integers() -> None:
     assert check_trigger_codes({}) == {}
 
 
+def test_numpy_integers_are_codes_and_become_plain_integers() -> None:
+    np = pytest.importorskip("numpy")
+    checked = check_trigger_codes({"passage_onset": np.int64(10), "prompt": np.uint8(20)})
+    assert checked == {"passage_onset": 10, "prompt": 20}
+    assert all(type(code) is int for code in checked.values())
+    for code in (np.int64(256), np.True_, np.float64(10.0)):
+        with pytest.raises(ValueError, match="must be an integer from 1 to 255"):
+            check_trigger_codes({"passage_onset": code})
+
+
 def test_eye_eeg_reads_the_code_from_the_trigger_message_alone() -> None:
     calls: Calls = []
     sink = EyeLinkMarkerSink(_Tracker(calls))
@@ -377,6 +387,13 @@ def test_a_port_that_cannot_be_written_fails_when_the_sink_is_created() -> None:
 
     with pytest.raises(OSError, match="no parallel port"):
         TTLMarkerSink(_DeadPort())
+
+
+def test_the_ttl_sink_takes_a_numpy_pulse_as_a_float() -> None:
+    np = pytest.importorskip("numpy")
+    sink = TTLMarkerSink(_Port(), pulse_s=np.float32(0.004))
+    assert sink.pulse_s == pytest.approx(0.004)
+    assert type(sink.pulse_s) is float
 
 
 def test_pulse_s_reports_the_checked_value_and_cannot_be_changed() -> None:
