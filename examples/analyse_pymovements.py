@@ -120,13 +120,16 @@ def reading_measures(
     ------
     ValueError
         For an unknown ``eye`` or ``spaces``, a binocular recording without
-        ``eye``, an ``eye`` that was not recorded, trial messages that do not
-        pair up, a recording without ``passage_onset`` messages (from a
-        session run without ``EyeLinkMarkerSink``) or without fixations while
-        its passages were shown, a trial without fixations of ``eye``,
-        fixations without samples of ``eye`` to place them (as in a file that
-        edf2asc converted without samples), a CSV that lacks readsync's
-        columns or a passage, or one that gives a word two different boxes.
+        ``eye`` or an ``eye`` that was not recorded. For a recording without
+        trial messages, with trial messages that do not pair up or cannot be
+        read, or without ``passage_onset`` messages, as from a session run
+        without ``EyeLinkMarkerSink``. For a recording without fixations while
+        its passages were shown, with a trial that has no fixations of
+        ``eye``, or with fixations that have no samples of ``eye`` to place
+        them, as in a file that edf2asc converted without samples. For a CSV
+        that lacks readsync's columns or a passage, has an empty cell or a
+        cell that is not a whole number where readsync writes one, or gives a
+        word two different boxes.
 
     Warns
     -----
@@ -340,10 +343,15 @@ def _interest_areas(path: str | Path, trials: pl.DataFrame) -> pl.DataFrame:
             f"{path} lacks the column(s) {', '.join(missing)} of readsync's interest-area CSV"
         )
     numbers = ["word", "line", "x1", "y1", "x2", "y2"]
+    table = table.with_columns(pl.col(numbers).cast(pl.Int64, strict=False))
+    unreadable = [column for column in _CSV_COLUMNS if table[column].null_count()]
+    if unreadable:
+        raise ValueError(
+            f"{path} has empty cells, or cells that are not whole numbers where readsync "
+            f"writes one, in the column(s) {', '.join(map(repr, unreadable))}"
+        )
     # A passage read in two trials has its rows in the CSV twice.
-    table = table.with_columns(pl.col(numbers).cast(pl.Int64)).unique(
-        subset=list(_CSV_COLUMNS), keep="first", maintain_order=True
-    )
+    table = table.unique(subset=list(_CSV_COLUMNS), keep="first", maintain_order=True)
     repeated = table.filter(pl.struct("passage", "word").is_duplicated())
     if repeated.height:
         passage, word = repeated.row(0)[:2]

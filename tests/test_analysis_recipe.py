@@ -787,6 +787,14 @@ def _without_rain(rows: list[dict[str, str]]) -> None:
     rows[:] = [row for row in rows if row["passage"] != "00"]
 
 
+def _without_a_left_edge(rows: list[dict[str, str]]) -> None:
+    rows[0]["x1"] = ""
+
+
+def _half_a_pixel_higher(rows: list[dict[str, str]]) -> None:
+    rows[0]["y1"] = str(int(rows[0]["y1"]) - 0.5)
+
+
 def _without_lines(rows: list[dict[str, str]]) -> None:
     for row in rows:
         del row["line"]
@@ -797,9 +805,15 @@ def _without_lines(rows: list[dict[str, str]]) -> None:
     [
         (_without_rain, "holds no words of passage(s) 00"),
         (_second_box_wider, "gives word 13 of passage 01 two different boxes"),
+        (
+            _without_a_left_edge,
+            "has empty cells, or cells that are not whole numbers where readsync writes one, in "
+            "the column(s) 'x1'",
+        ),
+        (_half_a_pixel_higher, "in the column(s) 'y1'"),
         (_without_lines, "lacks the column(s) line of readsync's interest-area CSV"),
     ],
-    ids=["passage missing", "two boxes for a word", "column missing"],
+    ids=["passage missing", "two boxes for a word", "empty cell", "fraction", "column missing"],
 )
 def test_recipe_refuses_an_interest_area_csv_that_does_not_fit(
     recipe: ModuleType,
