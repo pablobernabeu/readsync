@@ -392,6 +392,13 @@ class _DriftFails(_TrialTracker):
         raise RuntimeError("link lost")
 
 
+class _NoEye(_TrialTracker):
+    """Fails to start recording, as the EyeLink does when it records no eye."""
+
+    def start_recording(self) -> None:
+        raise RuntimeError("the EyeLink records no eye")
+
+
 class _Interrupted(HeadlessPresenter):
     def tick(self) -> tuple[float, bool]:
         raise KeyboardInterrupt
@@ -401,6 +408,7 @@ class _Interrupted(HeadlessPresenter):
     ("tracker_class", "presenter_class", "error", "calls"),
     [
         (_DriftFails, HeadlessPresenter, RuntimeError, ["begin p1 3", "end p1 high aborted"]),
+        (_NoEye, HeadlessPresenter, RuntimeError, ["begin p1 3", "drift", "end p1 high aborted"]),
         (
             _TrialTracker,
             _Interrupted,
@@ -408,7 +416,7 @@ class _Interrupted(HeadlessPresenter):
             ["begin p1 3", "drift", "start", "stop", "end p1 high aborted"],
         ),
     ],
-    ids=["drift check", "passage"],
+    ids=["drift check", "start of recording", "passage"],
 )
 def test_a_trial_that_stops_early_is_still_closed_as_aborted(
     tmp_path: Path,
@@ -926,6 +934,27 @@ def test_an_experimenter_abort_closes_the_trial_the_log_and_the_tracker(tmp_path
     assert (end["type"], end["status"], end["exception"]) == (
         "session_end", "aborted", "SessionAborted",
     )
+
+
+def test_a_trial_stopped_at_its_prompt_is_still_closed_as_aborted(tmp_path: Path) -> None:
+    from readsync.session import SessionAborted
+
+    tracker = _TrialTracker()
+    item = StimulusItem(
+        passage=Passage(id="p1", text="a b c"),
+        condition="high",
+        questions=[Question(id="q1", text="One?", answer=True)],
+        question_position="before",
+    )
+    session = ReadingSession(
+        participant="p",
+        tracker=tracker,
+        presenter=HeadlessPresenter(abort_after_s=0.0),
+        log=EventLog(tmp_path / "s.log", key=new_data_key()),
+    )
+    with pytest.raises(SessionAborted):
+        session.run_items([item])
+    assert tracker.calls == ["begin p1 3", "end p1 high aborted"]
 
 
 def test_a_drift_check_that_the_tracker_asks_to_repeat_runs_again_before_recording(
