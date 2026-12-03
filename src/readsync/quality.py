@@ -224,12 +224,14 @@ def session_quality(
     the display's refresh rate and the rate at which the tracker delivers new
     samples. For an EyeLink that samples faster than the display refreshes,
     that is the refresh rate. For a ``WebcamTracker``, it is the lowest of the
-    refresh rate, the tracker's ``max_rate_hz`` and the camera's frame rate. A
-    rate below the one at which any passage received new samples raises
-    ``ValueError``, because that passage's loss would otherwise read as zero.
-    Heavy loss can still hide a rate that is too low, since the new samples
-    then arrive more slowly than the true rate, so measure the rate on the
-    display used.
+    refresh rate, the tracker's ``max_rate_hz`` and the camera's frame rate.
+    A passage that received more new samples than ``expected_rate_hz``
+    allows, after 2% is added to the rate and one sample to the count, raises
+    ``ValueError``, because its loss would otherwise read as zero. The
+    allowance is for frame timing, so a rate up to about 2% too low, or more
+    for a passage of a second or two, still reports no loss. Heavy loss can
+    still hide a rate that is too low, since the new samples then arrive more
+    slowly than the true rate, so measure the rate on the display used.
     """
     if expected_rate_hz is not None and expected_rate_hz <= 0:
         raise ValueError("expected_rate_hz must be positive when given")

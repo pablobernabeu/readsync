@@ -28,7 +28,7 @@ Each section below gives the commits, the facts that the shared documentation mu
 - `session_quality` and `log_quality` raise `ValueError` when `expected_rate_hz` is below the rate at which any passage received new samples. The allowance adds 2% to the rate and one sample. Before, the loss was clamped at zero, so a rate set too low reported no loss whatever was lost. Heavy loss can still hide a rate that is too low, because the new samples then arrive below the true rate.
 - False or incomplete claims: ARCHITECTURE.md:68 should add that a rate below the one at which a passage received new samples is refused, because its loss would read as zero. README.md:62 is right for `HeadlessPresenter`, whose clock advances 60 frames a second by default, but on a screen the rate must be measured, or left out with an EyeLink (see the frames section below).
 - For C: `examples/run_session.py:68` passes `expected_rate_hz=60` whatever the display, which now raises on a faster display. `log_quality(log)` measures the loss of an EyeLink or `NullTracker` session against the frames polled.
-- CHANGELOG (behaviour changes, **breaks scripts**, **alters reported figures**): `session_quality` and `log_quality` refuse an `expected_rate_hz` below the rate at which any passage received new samples, which 0.1.0 reported as no loss.
+- CHANGELOG (behaviour changes, **breaks scripts**, **alters reported figures**): `session_quality` and `log_quality` refuse an `expected_rate_hz` that a passage's new samples exceed by more than 2% and one sample, which 0.1.0 reported as no loss.
 
 ## Passages left open and logs of several sessions (core 8, commits 417df63 and 3999812)
 
