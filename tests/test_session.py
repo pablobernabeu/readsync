@@ -516,6 +516,26 @@ def test_each_passage_offset_records_the_frames_shown(tmp_path: Path) -> None:
     assert all("dropped_frames" not in e for e in offsets)
 
 
+def test_the_passage_markers_carry_the_passage_only(tmp_path: Path) -> None:
+    sent: list[str] = []
+
+    class _Lines:
+        def send(self, marker: Marker) -> None:
+            sent.append(marker.message())
+
+    ReadingSession(
+        participant="p",
+        tracker=NullTracker(),
+        presenter=HeadlessPresenter(seconds_per_passage=0.1),
+        log=EventLog(tmp_path / "s.log", key=new_data_key()),
+        marker_sink=_Lines(),
+    ).run([Passage(id="p1", text="a")])
+    assert [m for m in sent if m.startswith("passage_")] == [
+        "passage_onset passage=p1",
+        "passage_offset passage=p1",
+    ]
+
+
 def test_a_passage_offset_records_the_frames_the_presenter_dropped(tmp_path: Path) -> None:
     class _Dropping(HeadlessPresenter):
         """Reports two dropped frames in p1, none in p2 and no count in p3."""
