@@ -8,11 +8,14 @@ Requirements:
 
     pip install -e ".[present,webcam]"   # from the repository root: PsychoPy and MediaPipe
 
-The estimator needs a calibration for each participant. The placeholder below is
-fitted from a few synthetic points so that the script runs as a check of the
-wiring. A study fits a ``HeadAwareGazeModel`` from the reader's own eyes, as
-examples/webcam_live_demo.py does, and passes it as ``model``. With no camera
-attached, the session still completes and records no gaze.
+Fetch the FaceLandmarker model into models/ first, as models/README.md
+describes. The estimator needs a calibration for each participant. The
+placeholder below is fitted from a few synthetic points so that the script
+runs as a check of the set-up. A study fits a ``HeadAwareGazeModel`` from the
+reader's own eyes, as examples/webcam_live_demo.py does, and passes it as
+``model``. Without a camera, the session stops with an error before it writes
+any record. To try the script without one, pass ``frame_timeout=None`` to
+``WebcamTracker``, and the session then completes and records no gaze.
 """
 
 from __future__ import annotations

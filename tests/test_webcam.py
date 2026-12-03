@@ -13,10 +13,15 @@ import json
 import math
 import re
 import sys
+import time
 from pathlib import Path
 
 import pytest
 
+from readsync.security import new_data_key
+from readsync.session import HeadlessPresenter, ReadingSession
+from readsync.storage import EventLog
+from readsync.text import Passage
 from readsync.webcam import (
     FACE_LANDMARKER_SHA256,
     FACE_LANDMARKER_URL,
@@ -183,6 +188,96 @@ def test_the_schedule_restarts_after_a_long_gap() -> None:
     assert tracker.poll(1.0) is not None  # a poll after a gap of 1 s
     assert tracker.poll(1.05) is None  # the next sample is due at 1.1
     assert tracker.poll(1.1) is not None
+
+
+class SilentCamera(ScriptedCamera):
+    """A frame source that never gives a frame, like an absent or busy camera."""
+
+    def read(self) -> object | None:
+        return None
+
+
+class WarmingCamera(ScriptedCamera):
+    """A frame source that gives no frames until it has warmed up."""
+
+    def __init__(self, warm_up: float) -> None:
+        super().__init__()
+        self._ready_at = time.monotonic() + warm_up
+
+    def read(self) -> object | None:
+        return None if time.monotonic() < self._ready_at else super().read()
+
+
+class PreparedEstimator(ScriptedEstimator):
+    """A scripted estimator that counts calls to its optional ``prepare``."""
+
+    def __init__(self, error: Exception | None = None) -> None:
+        super().__init__((0.5, 0.5, 1.0))
+        self.error = error
+        self.prepared = 0
+
+    def prepare(self) -> None:
+        self.prepared += 1
+        if self.error is not None:
+            raise self.error
+
+
+def test_connect_raises_when_the_camera_gives_no_frame() -> None:
+    tracker = WebcamTracker(
+        estimator=ScriptedEstimator(None), camera=SilentCamera(), frame_timeout=0.05
+    )
+    with pytest.raises(RuntimeError, match="no frame within 0.05 s"):
+        tracker.connect()
+
+
+def test_connect_waits_for_a_camera_that_is_warming_up() -> None:
+    tracker = WebcamTracker(
+        estimator=ScriptedEstimator(None), camera=WarmingCamera(0.05), frame_timeout=1.0
+    )
+    tracker.connect()
+
+
+def test_connect_without_a_frame_timeout_needs_no_frame() -> None:
+    tracker = WebcamTracker(
+        estimator=ScriptedEstimator(None), camera=SilentCamera(), frame_timeout=None
+    )
+    tracker.connect()
+
+
+@pytest.mark.parametrize("timeout", [0.0, -1.0, math.nan])
+def test_a_frame_timeout_must_be_positive(timeout: float) -> None:
+    with pytest.raises(ValueError, match="frame_timeout"):
+        WebcamTracker(estimator=ScriptedEstimator(None), frame_timeout=timeout)
+
+
+def test_connect_prepares_the_estimator_once() -> None:
+    estimator = PreparedEstimator()
+    WebcamTracker(estimator=estimator, camera=ScriptedCamera()).connect()
+    assert estimator.prepared == 1
+
+
+def test_connect_passes_on_an_error_from_preparing_the_estimator() -> None:
+    estimator = PreparedEstimator(RuntimeError("FaceLandmarker model not found"))
+    tracker = WebcamTracker(estimator=estimator, camera=ScriptedCamera())
+    with pytest.raises(RuntimeError, match="model not found"):
+        tracker.connect()
+
+
+def test_a_session_without_camera_frames_stops_before_writing_a_record(tmp_path: Path) -> None:
+    log = EventLog(tmp_path / "s.log", key=new_data_key())
+    session = ReadingSession(
+        participant="p-anon-01",
+        tracker=WebcamTracker(
+            estimator=ScriptedEstimator((0.5, 0.5, 1.0)),
+            camera=SilentCamera(),
+            frame_timeout=0.05,
+        ),
+        presenter=HeadlessPresenter(seconds_per_passage=0.2),
+        log=log,
+    )
+    with pytest.raises(RuntimeError, match="no frame"):
+        session.run([Passage(id="p1", text="the cat sat on the mat")])
+    assert len(log) == 0
 
 
 def test_calibrate_delegates_to_the_estimator() -> None:

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+import time
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -134,6 +135,11 @@ class WebcamTracker:
     the estimate run inside the session's display loop, so a slow estimate can
     delay the next frame.
 
+    :meth:`connect` calls the estimator's ``prepare`` where it offers one, as
+    :meth:`calibrate` calls its ``calibrate``, and then waits for the camera's
+    first frame. A missing model file or an absent camera therefore stops a
+    session before calibration and before the session writes a record.
+
     Parameters
     ----------
     estimator:
@@ -158,6 +164,12 @@ class WebcamTracker:
         The confidence at or above which a sample is treated as valid.
     device_index:
         Camera index for the default :class:`OpenCVCamera`.
+    frame_timeout:
+        Seconds that :meth:`connect` waits for the camera's first frame. A camera
+        that is absent or in use by another program gives none, and
+        :meth:`connect` then raises. ``None`` skips the wait, which lets a
+        session run without a camera, for example to try out a script, and the
+        session then records no gaze.
     """
 
     def __init__(
@@ -169,13 +181,18 @@ class WebcamTracker:
         max_rate_hz: float = 30.0,
         min_confidence: float = 0.5,
         device_index: int = 0,
+        frame_timeout: float | None = 5.0,
     ) -> None:
         if max_rate_hz <= 0:
             raise ValueError("max_rate_hz must be positive")
+        # Written as "not > 0" so that NaN, which would never time out, is refused.
+        if frame_timeout is not None and not frame_timeout > 0:
+            raise ValueError("frame_timeout must be positive, or None to skip the wait")
         self.estimator = estimator
         self.screen_size = screen_size
         self.min_confidence = min_confidence
         self.device_index = device_index
+        self.frame_timeout = frame_timeout
         self._camera = camera
         self._min_interval = 1.0 / max_rate_hz
         self._recording = False
@@ -183,8 +200,32 @@ class WebcamTracker:
         self._last_t: float | None = None
 
     def connect(self) -> None:
+        """Open the camera, prepare the estimator and wait for a first frame.
+
+        Raises
+        ------
+        RuntimeError
+            If the camera gives no frame within ``frame_timeout`` seconds, or if
+            the estimator's ``prepare`` raises it.
+        """
         if self._camera is None:  # pragma: no cover - needs a camera
             self._camera = OpenCVCamera(self.device_index)
+        prepare = getattr(self.estimator, "prepare", None)
+        if callable(prepare):
+            prepare()
+        if self.frame_timeout is None:
+            return
+        # A frame source may return None at once while its camera warms up, so the
+        # wait is measured in time.
+        deadline = time.monotonic() + self.frame_timeout
+        while self._camera.read() is None:
+            if time.monotonic() >= deadline:
+                raise RuntimeError(
+                    f"the camera gave no frame within {self.frame_timeout:g} s. Check "
+                    "that it is connected and not in use by another program, or pass "
+                    "frame_timeout=None to run without a camera."
+                )
+            time.sleep(0.01)
 
     def calibrate(self) -> None:
         # Calibration maps the eye to the screen and is the estimator's
@@ -454,8 +495,9 @@ class MediaPipeIrisEstimator:
     checked against ``expected_sha256``, by default
     :data:`FACE_LANDMARKER_SHA256`, and a file that differs is refused. To use
     another build of the model, pass its SHA-256, or ``None`` to skip the check.
-    mediapipe is optional and imported by :meth:`prepare` or, without it, when
-    the first frame is processed. Frames must be RGB ``uint8`` arrays, which is what
+    mediapipe is optional and imported by :meth:`prepare`, which
+    :meth:`WebcamTracker.connect` calls, or else when the first frame is
+    processed. Frames must be RGB ``uint8`` arrays, which is what
     :class:`OpenCVCamera` returns by default. The landmark path needs a camera
     and is not covered by the test suite, while :meth:`estimate_from_signals`
     is.
