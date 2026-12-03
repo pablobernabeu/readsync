@@ -12,6 +12,7 @@ file remains the full-rate record.
 from __future__ import annotations
 
 import json
+import math
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -220,7 +221,7 @@ def session_quality(
     a log that records no frames, ``sample_loss`` is ``None`` unless
     ``expected_rate_hz`` is given.
 
-    ``expected_rate_hz`` must be a positive rate when given. Pass the lower of
+    ``expected_rate_hz`` must be a finite positive rate when given. Pass the lower of
     the display's refresh rate and the rate at which the tracker delivers new
     samples. For an EyeLink that samples faster than the display refreshes,
     that is the refresh rate. For a ``WebcamTracker``, it is the lowest of the
@@ -233,8 +234,12 @@ def session_quality(
     still hide a rate that is too low, since the new samples then arrive more
     slowly than the true rate, so measure the rate on the display used.
     """
-    if expected_rate_hz is not None and expected_rate_hz <= 0:
-        raise ValueError("expected_rate_hz must be positive when given")
+    if expected_rate_hz is not None and not (
+        math.isfinite(expected_rate_hz) and expected_rate_hz > 0
+    ):
+        raise ValueError(
+            f"expected_rate_hz must be a finite positive rate when given, got {expected_rate_hz!r}"
+        )
     participant: str | None = None
     session: str | None = None
     status: str | None = None

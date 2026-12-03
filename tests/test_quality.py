@@ -170,9 +170,11 @@ def test_invalid_count_sums_raw_counts_not_rounded_proportions() -> None:
     assert report.invalid_proportion > 0.0
 
 
-def test_expected_rate_must_be_positive() -> None:
+@pytest.mark.parametrize("rate", [0, -60, float("nan"), float("inf")])
+def test_expected_rate_must_be_positive_and_finite(rate: float) -> None:
+    # A NaN rate would otherwise report no loss and an infinite one total loss.
     with pytest.raises(ValueError, match="positive"):
-        session_quality([], expected_rate_hz=0)
+        session_quality([], expected_rate_hz=rate)
 
 
 def test_report_carries_the_session_status_and_plan() -> None:
