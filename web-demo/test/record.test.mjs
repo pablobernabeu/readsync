@@ -5,7 +5,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { BLINK_OPENNESS, ReadingRecorder, usable } from "../public/js/record.js";
+import { frameTime } from "../public/js/camera.js";
+import {
+  BLINK_OPENNESS,
+  ReadingRecorder,
+  calibrationDetail,
+  usable,
+} from "../public/js/record.js";
 
 // A stand-in for the fitted model: each signal carries the screen position the
 // model maps it to and the head's drift outside the calibrated range.
@@ -23,10 +29,22 @@ const WINDOW = { width: 1000, height: 500, resized: false };
 const wordAt = (x, y) => (y >= 200 && y < 300 && x >= 0 && x < 1000 ? Math.floor(x / 200) : -1);
 const centre = (word) => [(200 * word + 100) / 1000, 0.5];
 
+// Times on the page's clock, in milliseconds: the session starts at 10 s and the
+// first sentence is put on the page half a second later.
+const ORIGIN = 10000;
+const ONSET = ORIGIN + 500;
+
 function reading() {
-  const recorder = new ReadingRecorder(model);
-  recorder.startSentence("s1", wordAt);
+  const recorder = new ReadingRecorder(model, ORIGIN);
+  recorder.startSentence("s1", ONSET, wordAt);
   return recorder;
+}
+
+// Shows the recorder the frame that the camera captured t seconds into the
+// session, which the page finished processing 40 ms later.
+function show(recorder, t, frameSignal, view = WINDOW) {
+  const captured = ORIGIN + 1000 * t;
+  return recorder.frame({ signal: frameSignal, frameTime: captured }, { now: captured + 40, ...view });
 }
 
 test("usable rejects a missing face, a blink and an implausible iris feature", () => {
@@ -40,7 +58,7 @@ test("usable rejects a missing face, a blink and an implausible iris feature", (
 test("each frame logs a gaze row, and a word is entered only when it changes", () => {
   const recorder = reading();
   const events = [];
-  for (const t of [1, 2, 3]) events.push(...recorder.frame(signal(...centre(2)), t, WINDOW).events);
+  for (const t of [1, 2, 3]) events.push(...show(recorder, t, signal(...centre(2))).events);
   assert.deepEqual(events, [
     { type: "gaze", t: 1, x: 500, y: 250, valid: true },
     { type: "word_enter", t: 1, passage: "s1", word: 2 },
@@ -50,26 +68,26 @@ test("each frame logs a gaze row, and a word is entered only when it changes", (
 });
 
 test("gaze is invalid once the head leaves the calibrated range or the window moves", () => {
-  const moved = reading().frame(signal(...centre(1), { drift: 12.5 }), 1, WINDOW);
+  const moved = show(reading(), 1, signal(...centre(1), { drift: 12.5 }));
   assert.equal(moved.valid, false);
   assert.equal(moved.note, "you have moved; recalibrate");
   assert.deepEqual(moved.events.map((e) => e.type), ["gaze"]);
-  const resized = reading().frame(signal(...centre(1)), 1, { ...WINDOW, resized: true });
+  const resized = show(reading(), 1, signal(...centre(1)), { ...WINDOW, resized: true });
   assert.equal(resized.valid, false);
   assert.equal(resized.note, "the window was moved or resized since calibration; recalibrate");
   assert.equal(resized.highlighted, -1);
 });
 
 test("a frame whose estimate is not finite reports that tracking was lost", () => {
-  const shown = reading().frame(signal(Number.NaN, 0.5), 1, WINDOW);
+  const shown = show(reading(), 1, signal(Number.NaN, 0.5));
   assert.equal(shown.note, "tracking lost");
   assert.equal(shown.dot, null);
 });
 
 test("gaze rows and word entries take each frame's own estimate", () => {
   const recorder = reading();
-  const first = recorder.frame(signal(...centre(0)), 1, WINDOW);
-  const second = recorder.frame(signal(...centre(4)), 2, WINDOW);
+  const first = show(recorder, 1, signal(...centre(0)));
+  const second = show(recorder, 2, signal(...centre(4)));
   assert.deepEqual([...first.events, ...second.events], [
     { type: "gaze", t: 1, x: 100, y: 250, valid: true },
     { type: "word_enter", t: 1, passage: "s1", word: 0 },
@@ -83,9 +101,31 @@ test("gaze rows and word entries take each frame's own estimate", () => {
 
 test("the smoothing starts afresh with each sentence", () => {
   const recorder = reading();
-  for (const t of [1, 2, 3]) recorder.frame(signal(...centre(4)), t, WINDOW);
-  recorder.startSentence("s2", wordAt);
-  const shown = recorder.frame(signal(...centre(0)), 4, WINDOW);
+  for (const t of [1, 2, 3]) show(recorder, t, signal(...centre(4)));
+  recorder.startSentence("s2", ORIGIN + 3500, wordAt);
+  const shown = show(recorder, 4, signal(...centre(0)));
   assert.deepEqual(shown.dot, centre(0));
   assert.equal(shown.highlighted, 0);
+});
+
+test("a gaze row carries the time at which the camera captured its frame", () => {
+  const shown = show(reading(), 1.25, signal(...centre(0)));
+  assert.equal(shown.events[0].t, 1.25);
+});
+
+test("a frame captured before the sentence was put on the page is not logged", () => {
+  const recorder = reading();
+  assert.equal(show(recorder, 0.45, signal(...centre(3))), null);
+  const shown = show(recorder, 0.55, signal(...centre(0)));
+  assert.deepEqual(shown.events.map((e) => [e.type, e.word]), [["gaze", undefined], ["word_enter", 0]]);
+});
+
+test("frames are timed by their capture where the browser reports it", () => {
+  assert.equal(frameTime({ captureTime: 980.5, presentationTime: 1012.25 }), 980.5);
+  assert.equal(frameTime({ presentationTime: 1012.25 }), 1012.25);
+});
+
+test("the calibration event records the camera's resolution", () => {
+  const detail = calibrationDetail(0.01234, true, { w: 1400, h: 700 }, 2, { w: 640, h: 480 });
+  assert.equal(detail, "cv_error=0.0123 accepted=true viewport=1400x700 dpr=2 camera=640x480");
 });

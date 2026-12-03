@@ -362,6 +362,9 @@ def main() -> None:
         return
     cap.set(cv2.CAP_PROP_FRAME_WIDTH, 1280)
     cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 720)
+    # The eye features depend on the camera's resolution, which can differ from
+    # the one requested, so each calibration records it.
+    camera = f"{int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))}x{int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))}"
     cv2.namedWindow(WINDOW, cv2.WINDOW_NORMAL)
     cv2.resizeWindow(WINDOW, WIDTH, HEIGHT)
 
@@ -387,7 +390,7 @@ def main() -> None:
             accepted = confirm_calibration(cv_error)
             log.append({"type": "calibration", "t": time.perf_counter() - clock,
                         "detail": f"cross-validated error {cv_error:.4f} of the screen",
-                        "accepted": accepted})
+                        "accepted": accepted, "camera": camera})
             if not accepted:
                 continue
             reading, index = run_reading(

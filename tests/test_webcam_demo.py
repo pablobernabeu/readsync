@@ -8,7 +8,9 @@ browser demo on the same cases.
 
 from __future__ import annotations
 
+import csv
 import importlib.util
+import sys
 import time
 from pathlib import Path
 from types import ModuleType
@@ -201,3 +203,80 @@ def test_the_smoothing_starts_afresh_with_each_passage(
     assert reading.dots[1][0] == _drawn(demo, reading.areas[1][0])
     second_passage = [e for e in reading.of_type("word_enter") if e["passage"] == "p2"]
     assert [e["word"] for e in second_passage] == [0]
+
+
+class _Capture:
+    """Stands in for ``cv2.VideoCapture``: a camera that gives only 640 by 480 frames."""
+
+    def __init__(self, index: int) -> None:
+        import cv2
+        import numpy as np
+
+        self._size = {cv2.CAP_PROP_FRAME_WIDTH: 640.0, cv2.CAP_PROP_FRAME_HEIGHT: 480.0}
+        self._frame = np.zeros((480, 640, 3), np.uint8)
+
+    def isOpened(self) -> bool:  # noqa: N802 - the OpenCV name
+        return True
+
+    def set(self, prop: int, value: float) -> bool:
+        return True
+
+    def get(self, prop: int) -> float:
+        return self._size.get(prop, 0.0)
+
+    def read(self) -> tuple[bool, Any]:
+        return True, self._frame.copy()
+
+    def release(self) -> None:
+        pass
+
+
+class _Estimator:
+    """Stands in for ``MediaPipeIrisEstimator``, finding the same open eyes in every frame."""
+
+    def __init__(self, *, model_path: str) -> None:
+        self.model_path = model_path
+
+    def prepare(self) -> None:
+        pass
+
+    def signals(self, rgb: Any) -> GazeSignals:
+        return _gaze(0.5, 0.5)
+
+
+def _run_main(
+    demo: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> list[dict[str, str]]:
+    """Run the demo's ``main`` over one passage and return the exported CSV's rows.
+
+    Every key press is SPACE, so each calibration target takes one sample, the
+    calibration is accepted and the passage is shown for one frame.
+    """
+    monkeypatch.chdir(tmp_path)
+    model = tmp_path / "face_landmarker.task"
+    model.write_bytes(b"stand-in")
+    monkeypatch.setattr(sys, "argv", ["webcam_live_demo.py", "--model", str(model), "--poses", "1"])
+    monkeypatch.setattr(demo, "MediaPipeIrisEstimator", _Estimator)
+    monkeypatch.setattr(demo, "load_passages", lambda path: [Passage(id="p1", text=_TEXT)])
+    monkeypatch.setattr(demo, "SETTLE_SECONDS", 0.0)
+    monkeypatch.setattr(demo, "SAMPLES_PER_TARGET", 1)
+    monkeypatch.setattr(demo.cv2, "VideoCapture", _Capture)
+    for name in ("namedWindow", "resizeWindow", "imshow", "destroyAllWindows"):
+        monkeypatch.setattr(demo.cv2, name, lambda *args: None)
+    monkeypatch.setattr(demo.cv2, "waitKey", lambda delay: 32)
+    demo.main()
+    (export,) = (tmp_path / "export").glob("*.csv")
+    with export.open(encoding="utf-8", newline="") as f:
+        return list(csv.DictReader(f))
+
+
+def test_each_calibration_records_the_cameras_resolution(
+    demo: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    rows = _run_main(demo, monkeypatch, tmp_path)
+    assert [r["type"] for r in rows if r["type"] in ("calibration", "session_end")] == [
+        "calibration",
+        "session_end",
+    ]
+    (calibration,) = [r for r in rows if r["type"] == "calibration"]
+    assert calibration["camera"] == "640x480"

@@ -11,7 +11,8 @@ import {
   medianSignal,
   signalsFromResult,
 } from "/js/gaze.js";
-import { ReadingRecorder, clamp01, usable } from "/js/record.js";
+import { frameTime } from "/js/camera.js";
+import { ReadingRecorder, calibrationDetail, clamp01, usable } from "/js/record.js";
 import { selectDemoItems } from "/js/stimuli.js";
 
 const CALIB_AXIS = [0.12, 0.5, 0.88]; // a 3x3 grid per pose
@@ -75,41 +76,49 @@ function nextFrame() {
 const STALL_MS = 250;
 let lastDelivery = 0;
 
-function deliver(signal) {
-  currentSignal = signal;
+// Each waiting caller receives { signal, frameTime }: the frame's signals, or
+// null, and the time at which the camera captured the frame, or undefined when
+// no frame arrived.
+function deliver(frame) {
+  currentSignal = frame.signal;
   lastDelivery = performance.now();
   const waiters = frameWaiters;
   frameWaiters = [];
-  for (const resolve of waiters) resolve(signal);
+  for (const resolve of waiters) resolve(frame);
 }
 
-function detect(timestamp) {
+function detect(timestamp, captured) {
   if (!landmarker || video.readyState < 2) return;
   try {
-    deliver(signalsFromResult(landmarker.detectForVideo(video, timestamp)));
+    const signal = signalsFromResult(landmarker.detectForVideo(video, timestamp));
+    deliver({ signal, frameTime: captured });
   } catch {
     // One failed detection, a non-monotonic timestamp after a tab suspend
     // for example, counts as a missed frame and must not stop the loop.
-    deliver(null);
+    deliver({ signal: null, frameTime: captured });
   }
 }
 
 function startDetection() {
   if (typeof video.requestVideoFrameCallback === "function") {
-    const onFrame = (now) => {
-      detect(now);
+    const onFrame = (now, metadata) => {
+      detect(now, frameTime(metadata));
       video.requestVideoFrameCallback(onFrame);
     };
     video.requestVideoFrameCallback(onFrame);
   } else {
+    // The start of the display refresh is the closest time to the frame's
+    // capture that is known here.
     const onRefresh = (now) => {
-      detect(now);
+      detect(now, now);
       requestAnimationFrame(onRefresh);
     };
     requestAnimationFrame(onRefresh);
   }
   const watchdog = () => {
-    if (frameWaiters.length && performance.now() - lastDelivery > STALL_MS) deliver(null);
+    if (frameWaiters.length && performance.now() - lastDelivery > STALL_MS) {
+      deliver({ signal: null, frameTime: undefined });
+    }
     requestAnimationFrame(watchdog);
   };
   requestAnimationFrame(watchdog);
@@ -203,7 +212,7 @@ async function collectTarget(nx, ny, viewport) {
   let missed = 0;
   while (samples.length < SAMPLES_PER_TARGET) {
     if (resizedFrom(viewport)) return null; // the caller restarts calibration
-    const signal = await nextFrame();
+    const { signal } = await nextFrame();
     if (usable(signal) && performance.now() > settleUntil) {
       samples.push(signal);
       if (missed >= FACE_LOST_FRAMES) setHint(CALIB_HINT);
@@ -355,18 +364,20 @@ async function runReading(passages, model, startIndex, viewport) {
   });
   showScreen("reading");
   $("reading-controls").hidden = false;
-  const recorder = new ReadingRecorder(model);
+  const recorder = new ReadingRecorder(model, sessionClock);
   let idx = startIndex;
   try {
     for (; idx < passages.length; idx++) {
       const passage = passages[idx];
       const words = renderPassage(passage.text);
-      recorder.startSentence(passage.id, (x, y) => wordAt(words, x, y));
+      const onset = performance.now();
+      recorder.startSentence(passage.id, onset, (x, y) => wordAt(words, x, y));
       control = null;
-      events.push({ type: "passage_onset", t: now(), passage: passage.id });
+      const onsetT = (onset - sessionClock) / 1000;
+      events.push({ type: "passage_onset", t: onsetT, passage: passage.id });
       events.push({
         type: "areas",
-        t: now(),
+        t: onsetT,
         passage: passage.id,
         detail: JSON.stringify(words.map((w) => {
           const r = w.getBoundingClientRect();
@@ -374,13 +385,14 @@ async function runReading(passages, model, startIndex, viewport) {
         })),
       });
       while (!control) {
-        const signal = await nextFrame();
-        clearOverlay();
-        const shown = recorder.frame(signal, now(), {
+        const shown = recorder.frame(await nextFrame(), {
+          now: performance.now(),
           width: window.innerWidth,
           height: window.innerHeight,
           resized: resizedFrom(viewport),
         });
+        if (!shown) continue;
+        clearOverlay();
         events.push(...shown.events);
         if (shown.dot) drawDot(shown.dot[0], shown.dot[1], shown.valid);
         words.forEach((w, i) => w.classList.toggle("hit", i === shown.highlighted));
@@ -480,12 +492,11 @@ async function run() {
     const model = HeadAwareModel.fit(signals, targets, RIDGE);
     const cvError = crossValidatedError(signals, targets, RIDGE, groups);
     const accepted = await confirmCalibration(cvError);
+    const camera = { w: video.videoWidth, h: video.videoHeight };
     events.push({
       type: "calibration",
       t: now(),
-      detail:
-        `cv_error=${cvError.toFixed(4)} accepted=${accepted} ` +
-        `viewport=${viewport.w}x${viewport.h} dpr=${window.devicePixelRatio || 1}`,
+      detail: calibrationDetail(cvError, accepted, viewport, window.devicePixelRatio || 1, camera),
     });
     if (!accepted) continue;
     setHint("Next sentence: button or SPACE. Recalibrate: button or C. Finish: button or Esc.");

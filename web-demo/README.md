@@ -16,7 +16,7 @@ The page loads the model and the stimuli before asking for camera access, so the
 
 The reading stage shows sentences from the controlled frequency set with a live gaze dot and a box round the word under it. It presents one member of each matched pair, alternating condition across pairs, so the reader never sees the same sentence frame twice (`public/js/stimuli.js`). The assignment is the same in every session, so data from the demo cannot separate the frequency contrast from the sentences. Every stage can be operated by button as well as by keyboard, so the demo also works on touch devices.
 
-At the end, the reader can download the in-browser event log as a CSV with the columns `type,t,passage,word,x,y,valid,detail` and the event types `session_start`, `calibration`, `passage_onset`, `areas`, `gaze`, `word_enter`, `passage_offset`, `recalibrate` and `session_end`. A calibration event records the cross-validated error, whether it was accepted, the window size and the device pixel ratio. An `areas` event records each word's box in window pixels as JSON, so gaze can be assigned to words again after the session. All times share one session clock.
+At the end, the reader can download the in-browser event log as a CSV with the columns `type,t,passage,word,x,y,valid,detail` and the event types `session_start`, `calibration`, `passage_onset`, `areas`, `gaze`, `word_enter`, `passage_offset`, `recalibrate` and `session_end`. A calibration event records the cross-validated error, whether it was accepted, the window size, the device pixel ratio and the camera's resolution. An `areas` event records each word's box in window pixels as JSON, so gaze can be assigned to words again after the session. All times share one session clock. A gaze row carries the time at which the camera captured its frame where the browser reports it, as Chrome does. Otherwise, it carries the time at which the browser presented the frame. Without `requestVideoFrameCallback`, it carries the start of the display refresh in which the frame was processed. Frames captured before a sentence was put on the page are not logged.
 
 Gaze rows and word entries hold each frame's own estimate. Only the dot and the box on screen are smoothed, and the smoothing starts afresh with each sentence. A word entry marks the first frame whose estimate falls on a new word, so word entries are not fixations. To measure reading on words, detect fixations in the gaze rows and assign them to words with the `areas` boxes.
 
@@ -57,6 +57,7 @@ web-demo/
     index.html, styles.css, favicon.svg
     js/linalg.js      linear algebra (port of readsync.webcam._linalg)
     js/gaze.js        gaze features and model (port of readsync.webcam.tracker and gaze)
+    js/camera.js      when the camera captured each frame
     js/record.js      what the reading stage records and shows for each frame
     js/stimuli.js     demo stimulus selection (one member per pair)
     js/app.js         camera, calibration and reading
