@@ -192,6 +192,7 @@ def test_the_refresh_rate_is_measured_once_when_the_window_opens(
     assert presenter._win.measurements == 1
     settings = presenter.describe()
     assert (settings["refresh_hz"], settings["psychopy"]) == (143.86, "2026.2.5")
+    assert presenter._win.monitorFramePeriod == pytest.approx(1 / 143.856)
     # A flip more than 1.2 measured periods after the previous one is dropped.
     assert presenter._win.refreshThreshold == pytest.approx(1.2 / 143.856)
 

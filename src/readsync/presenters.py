@@ -157,9 +157,10 @@ class PsychoPyPresenter:
         # bounds the rate of the gaze in the log.
         rate = self._win.getActualFrameRate()
         self.refresh_hz = None if rate is None else round(float(rate), 2)
-        # PsychoPy makes these settings when it measures the rate itself,
-        # guessing 60 Hz when it cannot. A flip more than 1.2 periods after the
-        # previous one then counts as a dropped frame.
+        # With checkTiming off, PsychoPy opens the window with a frame period
+        # of 1/60 s. The period is set here from the rate just measured, and
+        # stays 1/60 s when none was measured. As in PsychoPy, a flip more than
+        # 1.2 periods after the previous one counts as a dropped frame.
         period = 1.0 / 60 if rate is None else 1.0 / float(rate)
         self._win.monitorFramePeriod = period
         self._win.refreshThreshold = 1.2 * period

@@ -52,13 +52,10 @@ class Window:
         self._record = False
         self._just_turned_on = False
         # PsychoPy's Window measures the rate as it opens when checkTiming is
-        # set, and otherwise keeps these values.
-        self.refreshThreshold = 1.0
-        self.monitorFramePeriod = 0.0
-        if checkTiming:
-            rate = self.getActualFrameRate()
-            self.monitorFramePeriod = 1.0 / 60 if rate is None else 1.0 / rate
-            self.refreshThreshold = 1.2 * self.monitorFramePeriod
+        # set. Otherwise, it assumes 60 Hz, as it does when the measurement fails.
+        rate = self.getActualFrameRate() if checkTiming else None
+        self.monitorFramePeriod = 1.0 / 60 if rate is None else 1.0 / rate
+        self.refreshThreshold = 1.2 * self.monitorFramePeriod
 
     def getActualFrameRate(self) -> float | None:
         self.measurements += 1
