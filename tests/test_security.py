@@ -14,6 +14,7 @@ from typing import Any
 
 import pytest
 
+import readsync
 from readsync.security import (
     DecryptionError,
     NetworkGuard,
@@ -104,6 +105,12 @@ def test_write_key_file_writes_a_key_and_one_newline(tmp_path: Path) -> None:
     key = held.strip()
     assert held == key + b"\n"
     assert decrypt(encrypt(b"sensitive", key), key) == b"sensitive"
+
+
+def test_the_key_file_functions_are_exported_by_the_package() -> None:
+    assert readsync.write_key_file is write_key_file
+    assert readsync.read_key_file is read_key_file
+    assert {"write_key_file", "read_key_file"} <= set(readsync.__all__)
 
 
 def test_write_key_file_never_replaces_a_file(tmp_path: Path) -> None:

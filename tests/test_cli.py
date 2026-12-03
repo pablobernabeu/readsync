@@ -3,15 +3,19 @@
 from __future__ import annotations
 
 import errno
+import importlib
 import io
 import os
+import re
 import stat
 import subprocess
 import sys
+import tempfile
+import warnings
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import pytest
 
@@ -249,15 +253,18 @@ def test_verify_says_how_the_log_differs_from_the_stored_head(
     assert explanation in capsys.readouterr().err
 
 
+@pytest.mark.parametrize(
+    ("record", "before"),
+    [(1, "The record before it verifies."), (30, "The 30 records before it verify.")],
+)
 def test_verify_fails_on_an_altered_record(
-    session: _Session, capsys: pytest.CaptureFixture[str]
+    session: _Session, capsys: pytest.CaptureFixture[str], record: int, before: str
 ) -> None:
     lines = session.lines()
-    lines[30] = _altered(lines[30])
+    lines[record] = _altered(lines[record])
     assert _verify(session, log=session.write_lines(lines, "altered.log")) == 1
     assert capsys.readouterr().err.endswith(
-        "record 30 cannot be decrypted, so it was altered or damaged. "
-        "The 30 records before it verify.\n"
+        f"record {record} cannot be decrypted, so it was altered or damaged. {before}\n"
     )
 
 
@@ -280,7 +287,10 @@ def test_verify_with_another_key_says_the_key_may_be_wrong(
     assert main(["keygen", str(other)]) == 0
     capsys.readouterr()
     assert main(["verify", str(session.log), "--key-file", str(other)]) == 1
-    assert "record 0 cannot be decrypted, so the key is wrong" in capsys.readouterr().err
+    assert capsys.readouterr().err == (
+        f"readsync: {session.log} failed verification: record 0 cannot be decrypted, so the "
+        "key is wrong, the first record is damaged or the file is not a readsync log.\n"
+    )
 
 
 @pytest.mark.parametrize(
@@ -339,7 +349,18 @@ def test_verify_reports_a_log_that_changed_while_it_was_read(
     assert f"{session.log} changed while it was read" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("head", ["69", "69:abc", f"x:{'0' * 64}", f"-1:{'0' * 64}"])
+@pytest.mark.parametrize(
+    "head",
+    [
+        "69",
+        "69:abc",
+        f"x:{'0' * 64}",
+        f"-1:{'0' * 64}",
+        f":{'0' * 64}",
+        f"69:{'0' * 64}0",
+        f"69:{'0' * 64}Z",
+    ],
+)
 def test_verify_refuses_a_head_not_written_as_count_and_hash(
     session: _Session, capsys: pytest.CaptureFixture[str], head: str
 ) -> None:
@@ -365,6 +386,22 @@ def test_a_log_that_is_not_a_file_is_refused_and_nothing_is_created(
     assert not missing.parent.exists() and not out.parent.exists()
     assert main([command, str(session.log.parent), *args]) == 2
     assert f"{session.log.parent} is not a file" in capsys.readouterr().err
+
+
+def test_a_log_that_cannot_be_read_is_reported_in_one_line(
+    session: _Session, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # EventLog meets this error when it opens a log that the user may not
+    # read. Permissions do not stop root, who may run the suite, so the test
+    # raises it.
+    def unreadable(path: Path, *, key: bytes) -> EventLog:
+        raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), str(path))
+
+    monkeypatch.setattr(cli, "EventLog", unreadable)
+    assert _verify(session) == 2
+    assert capsys.readouterr().err == (
+        f"readsync: error: {session.log}: {os.strerror(errno.EACCES)}\n"
+    )
 
 
 def test_the_key_can_come_from_standard_input(
@@ -400,6 +437,26 @@ def test_a_terminal_on_standard_input_is_not_read(
     assert "which is a terminal here" in capsys.readouterr().err
 
 
+def test_standard_input_without_a_key_is_refused_without_showing_it(
+    session: _Session, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    piped = io.TextIOWrapper(io.BytesIO(b"not-a-key-SECRETISH\n"))
+    monkeypatch.setattr(sys, "stdin", piped)
+    assert main(["verify", str(session.log), "--key-file", "-"]) == 2
+    err = capsys.readouterr().err
+    assert err.startswith("readsync: error: standard input does not hold a key")
+    assert "SECRETISH" not in err
+
+
+@pytest.mark.parametrize(("before", "after", "status"), [(b"\n", b"", 0), (b"", b"more\n", 2)])
+def test_the_key_is_all_of_standard_input(
+    session: _Session, monkeypatch: pytest.MonkeyPatch, before: bytes, after: bytes, status: int
+) -> None:
+    piped = io.TextIOWrapper(io.BytesIO(before + session.key_file.read_bytes() + after))
+    monkeypatch.setattr(sys, "stdin", piped)
+    assert main(["verify", str(session.log), "--key-file", "-"]) == status
+
+
 def test_a_file_without_a_key_is_refused_without_showing_it(
     session: _Session, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -419,21 +476,37 @@ def test_a_missing_key_file_is_named(
 
 
 @posix_only
+@pytest.mark.parametrize("action", ["default", "ignore", "error"])
 def test_a_key_file_others_can_read_draws_a_one_line_warning(
-    session: _Session, capsys: pytest.CaptureFixture[str]
+    session: _Session,
+    capsys: pytest.CaptureFixture[str],
+    action: Literal["default", "ignore", "error"],
 ) -> None:
     session.key_file.chmod(0o640)
-    assert _verify(session) == 0
+    # The warning is printed whatever the filters, which PYTHONWARNINGS can set.
+    with warnings.catch_warnings():
+        warnings.simplefilter(action)
+        assert _verify(session) == 0
     assert capsys.readouterr().err == (
         f"readsync: warning: {session.key_file} can be read or changed by users other "
         "than its owner (-rw-r-----). Restrict it to its owner, for example with chmod 600.\n"
     )
 
 
-def test_an_abbreviated_option_is_not_taken_for_key_file(session: _Session) -> None:
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["verify", "LOG", "--key", "KEY"],
+        ["export", "LOG", "--key", "KEY", "--events", "OUT"],
+        ["export", "LOG", "--key-file", "KEY", "--ev", "OUT"],
+    ],
+)
+def test_no_option_may_be_abbreviated(session: _Session, tmp_path: Path, args: list[str]) -> None:
+    named = {"LOG": str(session.log), "KEY": str(session.key_file), "OUT": str(tmp_path / "s1.csv")}
     with pytest.raises(SystemExit) as exited:
-        main(["verify", str(session.log), "--key", str(session.key_file)])
+        main([named.get(arg, arg) for arg in args])
     assert exited.value.code == 2
+    assert not (tmp_path / "s1.csv").exists()
 
 
 # export
@@ -473,6 +546,30 @@ def test_exports_are_readable_by_their_owner_only(
     assert _export(session, "--events", str(out), "--quality", str(quality), "--force") == 0
     assert stat.S_IMODE(out.stat().st_mode) == 0o600
     assert stat.S_IMODE(quality.stat().st_mode) == 0o600
+
+
+@posix_only
+def test_an_export_is_private_when_it_appears(
+    session: _Session, tmp_path: Path, lax_umask: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    modes: list[int] = []
+    replace = os.replace
+
+    def recording_replace(source: Path, target: Path) -> None:
+        modes.append(stat.S_IMODE(os.stat(source).st_mode))
+        replace(source, target)
+
+    monkeypatch.setattr(os, "replace", recording_replace)
+    assert _export(session, "--events", str(tmp_path / "s1.csv")) == 0
+    assert modes == [0o600]
+
+
+def test_export_does_not_need_the_system_temporary_folder(
+    session: _Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A temporary folder on another file system would make the move fail.
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "no-such-folder"))
+    assert _export(session, "--events", str(tmp_path / "s1.csv")) == 0
 
 
 def test_export_replaces_a_file_only_with_force(
@@ -524,6 +621,18 @@ def test_an_interrupted_move_removes_only_the_empty_file_that_claimed_the_name(
     with pytest.raises(KeyboardInterrupt):
         _export(session, "--events", str(out))
     assert out.exists() == moved
+
+
+def test_an_existing_output_is_refused_before_the_log_is_read(
+    session: _Session, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    lines = session.lines()
+    lines[1] = _altered(lines[1])
+    damaged = session.write_lines(lines, "damaged.log")
+    out = tmp_path / "s1.csv"
+    out.write_text("earlier export", encoding="utf-8")
+    assert _export(session, "--events", str(out), log=damaged) == 2
+    assert f"{out} already exists" in capsys.readouterr().err
 
 
 def test_export_writes_nothing_when_one_output_exists(session: _Session, tmp_path: Path) -> None:
@@ -608,8 +717,8 @@ def test_export_refuses_a_path_that_names_no_file(
 
 
 def test_export_refuses_one_file_for_both_outputs(session: _Session, tmp_path: Path) -> None:
-    out = tmp_path / "s1.csv"
-    assert _export(session, "--events", str(out), "--quality", str(tmp_path / "." / "s1.csv")) == 2
+    out, again = tmp_path / "s1.csv", tmp_path / "sub" / ".." / "s1.csv"
+    assert _export(session, "--events", str(out), "--quality", str(again)) == 2
     assert not out.exists()
 
 
@@ -647,13 +756,25 @@ def test_recover_exports_the_records_before_one_that_is_not_a_log_record(
     assert out.read_bytes() == events_to_csv(kept, tmp_path / "expected.csv").read_bytes()
 
 
-def test_recover_writes_nothing_when_no_record_verifies(session: _Session, tmp_path: Path) -> None:
+def test_recover_exports_a_log_that_verifies_in_full(session: _Session, tmp_path: Path) -> None:
+    out = tmp_path / "s1.csv"
+    assert _export(session, "--events", str(out), "--recover") == 0
+    log = EventLog(session.log, key=read_key_file(session.key_file))
+    assert out.read_bytes() == log_to_csv(log, tmp_path / "expected.csv").read_bytes()
+
+
+def test_recover_writes_nothing_when_no_record_verifies(
+    session: _Session, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     other = tmp_path / "keys" / "other.key"
     assert main(["keygen", str(other)]) == 0
     out = tmp_path / "s1.csv"
     args = ["export", str(session.log), "--key-file", str(other), "--events", str(out)]
     assert main([*args, "--recover"]) == 1
     assert not out.exists()
+    assert capsys.readouterr().err.endswith(
+        "the first record is damaged or the file is not a readsync log. Nothing was written.\n"
+    )
 
 
 def test_an_expected_rate_needs_the_quality_report(session: _Session, tmp_path: Path) -> None:
@@ -727,6 +848,45 @@ def test_python_m_readsync_runs_the_command() -> None:
     assert all(command in done.stdout for command in ("keygen", "verify", "export"))
 
 
+def test_python_m_readsync_returns_the_exit_status(session: _Session) -> None:
+    done = subprocess.run(
+        [
+            sys.executable, "-m", "readsync", "verify", str(session.log),
+            "--key-file", str(session.key_file), "--head", f"1:{'0' * 64}",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 1
+    assert "does not end at the stored head" in done.stderr
+
+
+def test_the_console_script_runs_main() -> None:
+    pyproject = Path(__file__).resolve().parent.parent / "pyproject.toml"
+    table = re.search(
+        r'^\[project\.scripts\]\s+readsync\s*=\s*"([^"]+)"',
+        pyproject.read_text(encoding="utf-8"),
+        re.M,
+    )
+    assert table is not None
+    module, _, name = table.group(1).partition(":")
+    assert getattr(importlib.import_module(module), name) is main
+
+
+def test_the_help_lists_the_exit_statuses(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit):
+        main(["--help"])
+    shown = capsys.readouterr().out
+    for line in (
+        "  0  success\n",
+        "  1  the log failed verification, or it does not end at the stored head\n",
+        "  2  a usage error, or a file that cannot be read or written\n",
+        "  3  export --recover wrote the records before the damage in a log\n",
+    ):
+        assert line in shown
+
+
 def test_the_command_reports_its_version(capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(SystemExit) as exited:
         main(["--version"])
@@ -739,3 +899,25 @@ def test_a_command_must_be_named(capsys: pytest.CaptureFixture[str]) -> None:
         main([])
     assert exited.value.code == 2
     assert "the following arguments are required: COMMAND" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("args", "missing"),
+    [
+        (["verify", "LOG"], "--key-file"),
+        (["export", "LOG", "--events", "OUT"], "--key-file"),
+        (["export", "LOG", "--key-file", "KEY"], "--events"),
+    ],
+)
+def test_a_missing_option_is_a_usage_error(
+    session: _Session,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    args: list[str],
+    missing: str,
+) -> None:
+    named = {"LOG": str(session.log), "OUT": str(tmp_path / "s1.csv"), "KEY": str(session.key_file)}
+    with pytest.raises(SystemExit) as exited:
+        main([named.get(arg, arg) for arg in args])
+    assert exited.value.code == 2
+    assert f"the following arguments are required: {missing}\n" in capsys.readouterr().err
