@@ -327,10 +327,14 @@ def test_a_ttl_sink_anywhere_but_last_is_refused() -> None:
         (ttl, eyelink),
         (MultiMarkerSink(eyelink, ttl), NullMarkerSink()),
         (ttl, TTLMarkerSink(_Port(), pulse_s=0.001)),
+        (eyelink, ttl, NullMarkerSink()),
+        (ttl, NullMarkerSink(), eyelink),
+        (MultiMarkerSink(MultiMarkerSink(eyelink, ttl)), NullMarkerSink()),
     ):
         with pytest.raises(ValueError, match="must be the last sink"):
             MultiMarkerSink(*sinks)
     MultiMarkerSink(eyelink, ttl)
+    MultiMarkerSink(NullMarkerSink(), eyelink, ttl)
     MultiMarkerSink(NullMarkerSink(), MultiMarkerSink(eyelink, ttl))
 
 
