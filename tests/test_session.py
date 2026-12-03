@@ -957,6 +957,31 @@ def test_a_trial_stopped_at_its_prompt_is_still_closed_as_aborted(tmp_path: Path
     assert tracker.calls == ["begin p1 3", "end p1 high aborted"]
 
 
+def test_a_trial_stopped_during_its_questions_is_closed_as_aborted(tmp_path: Path) -> None:
+    from readsync.session import SessionAborted
+
+    tracker = _TrialTracker()
+    item = StimulusItem(
+        passage=Passage(id="p1", text="a b c"),
+        condition="high",
+        questions=[
+            Question(id="q1", text="One?", answer=True),
+            Question(id="q2", text="Two?", answer=True),
+        ],
+    )
+    session = ReadingSession(
+        participant="p",
+        tracker=tracker,
+        # The first question begins at 0.1 s and the second at 1.1 s.
+        presenter=HeadlessPresenter(seconds_per_passage=0.1, abort_after_s=0.5),
+        log=EventLog(tmp_path / "s.log", key=new_data_key()),
+    )
+    with pytest.raises(SessionAborted):
+        session.run_items([item])
+    assert tracker.calls == ["begin p1 3", "drift", "start", "stop", "end p1 high aborted"]
+    assert sum(e["type"] == "response" for e in session.log.events()) == 1
+
+
 def test_a_drift_check_that_the_tracker_asks_to_repeat_runs_again_before_recording(
     tmp_path: Path,
 ) -> None:
