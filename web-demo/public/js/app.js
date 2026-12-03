@@ -11,17 +11,20 @@ import {
   medianSignal,
   signalsFromResult,
 } from "/js/gaze.js";
+import { frameTime, stopCamera } from "/js/camera.js";
+import {
+  ReadingRecorder,
+  calibrationDetail,
+  clamp01,
+  gazeCounts,
+  usable,
+} from "/js/record.js";
 import { selectDemoItems } from "/js/stimuli.js";
 
 const CALIB_AXIS = [0.12, 0.5, 0.88]; // a 3x3 grid per pose
-const POSES = 2; // calibrate at two head positions so head pose is learned
+const POSES = 2; // calibrate with the head at two angles, so that the model learns head pose
 const SAMPLES_PER_TARGET = 18;
 const SETTLE_MS = 700;
-const BLINK_OPENNESS = 0.15;
-const FX_RANGE = [-0.6, 1.6];
-const FY_RANGE = [-1.6, 1.6];
-const EMA_ALPHA = 0.35;
-const DRIFT_LIMIT_DEG = 12;
 const MAX_CV_ERROR = 0.06; // flag a calibration whose cross-validated error exceeds 6% of the screen
 const RIDGE = 1e-3;
 const FACE_LOST_FRAMES = 45; // consecutive detections without a usable signal before a hint
@@ -72,70 +75,71 @@ function nextFrame() {
 }
 
 // Detection runs once per new video frame where the browser offers
-// requestVideoFrameCallback, so a 30 fps camera on a fast display is not
-// processed several times per frame, and once per display refresh otherwise. A
-// watchdog hands waiting code a null signal when no frame has arrived for a
-// while, so the interface keeps responding if the camera stops.
+// requestVideoFrameCallback, and once per display refresh otherwise. Running per
+// video frame stops a 30 fps camera on a fast display from having the same frame
+// processed several times. A watchdog hands waiting code a null signal when no
+// frame has arrived for a while, so the interface keeps responding if the camera
+// stops.
 const STALL_MS = 250;
 let lastDelivery = 0;
 
-function deliver(signal) {
-  currentSignal = signal;
+// Each waiting caller receives { signal, frameTime, failed }. signal is the
+// frame's signals or null. frameTime is the best known time of the frame's
+// capture (see frameTime in camera.js and the fallback below), and undefined
+// when no frame arrived. failed is set when detection failed. The watchdog's
+// delivery also carries since, the time of the delivery before it.
+function deliver(frame) {
+  currentSignal = frame.signal;
   lastDelivery = performance.now();
   const waiters = frameWaiters;
   frameWaiters = [];
-  for (const resolve of waiters) resolve(signal);
+  for (const resolve of waiters) resolve(frame);
 }
 
-function detect(timestamp) {
+function detect(timestamp, captured) {
   if (!landmarker || video.readyState < 2) return;
   try {
-    deliver(signalsFromResult(landmarker.detectForVideo(video, timestamp)));
+    const signal = signalsFromResult(landmarker.detectForVideo(video, timestamp));
+    deliver({ signal, frameTime: captured });
   } catch {
     // One failed detection, a non-monotonic timestamp after a tab suspend
     // for example, counts as a missed frame and must not stop the loop.
-    deliver(null);
+    deliver({ signal: null, frameTime: captured, failed: true });
   }
 }
 
 function startDetection() {
   if (typeof video.requestVideoFrameCallback === "function") {
-    const onFrame = (now) => {
-      detect(now);
+    const onFrame = (now, metadata) => {
+      detect(now, frameTime(metadata));
       video.requestVideoFrameCallback(onFrame);
     };
     video.requestVideoFrameCallback(onFrame);
   } else {
+    // The start of the display refresh is the closest time to the frame's
+    // capture that is known here.
     const onRefresh = (now) => {
-      detect(now);
+      detect(now, now);
       requestAnimationFrame(onRefresh);
     };
     requestAnimationFrame(onRefresh);
   }
   const watchdog = () => {
-    if (frameWaiters.length && performance.now() - lastDelivery > STALL_MS) deliver(null);
+    if (frameWaiters.length && performance.now() - lastDelivery > STALL_MS) {
+      deliver({ signal: null, frameTime: undefined, since: lastDelivery });
+    }
     requestAnimationFrame(watchdog);
   };
   requestAnimationFrame(watchdog);
 }
-
-function usable(signal) {
-  if (!signal || signal.openness < BLINK_OPENNESS) return false;
-  return (
-    signal.fx >= FX_RANGE[0] && signal.fx <= FX_RANGE[1] &&
-    signal.fy >= FY_RANGE[0] && signal.fy <= FY_RANGE[1]
-  );
-}
-
-const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
 
 // Resolve when a button is clicked or its shortcut key is pressed, whichever
 // comes first. Clicking is the main way to respond, and the keys are an optional
 // shortcut. Each option is { el, value, keys }, where keys are lowercase and
 // " " is the space bar. Key events are ignored while one of the option buttons
 // itself has focus, so that pressing Space on a focused button activates that
-// button rather than the window-level shortcut.
-// Every listener is removed before resolving, so screens never stack them.
+// button rather than the window-level shortcut. Every listener is removed before
+// resolving, so screens never stack them.
 function waitAction(options) {
   return new Promise((resolve) => {
     const cleanups = [];
@@ -217,7 +221,7 @@ async function collectTarget(nx, ny, viewport) {
   let missed = 0;
   while (samples.length < SAMPLES_PER_TARGET) {
     if (resizedFrom(viewport)) return null; // the caller restarts calibration
-    const signal = await nextFrame();
+    const { signal } = await nextFrame();
     if (usable(signal) && performance.now() > settleUntil) {
       samples.push(signal);
       if (missed >= FACE_LOST_FRAMES) setHint(CALIB_HINT);
@@ -270,10 +274,10 @@ async function runCalibration() {
           ? "<h2>Calibration pose 1</h2><p>Sit the way you will when reading, look " +
             "straight at the screen, and follow each dot with your eyes. Keep your head " +
             "still through this pose.</p>"
-          : `<h2>Calibration pose ${pose + 1}</h2><p>Now turn your head to one side, or ` +
-            "lean in or back, and hold that clearly different position while you follow " +
-            "the dots. A noticeably different pose here, not a tiny shift, is what lets " +
-            "the tracker learn to follow your head.</p>";
+          : `<h2>Calibration pose ${pose + 1}</h2><p>Now turn your head a little to one ` +
+            "side, about 10 to 15 degrees, and hold it there while you follow the dots with " +
+            "your eyes. Stay at the same distance from the screen: the tracker learns from " +
+            "the change in your head's angle and cannot use a lean in or back.</p>";
       showScreen("instruction");
       setHint("Click Begin when you are ready.");
       await waitAction([{ el: $("instruction-go"), value: "go", keys: [" "] }]);
@@ -369,18 +373,20 @@ async function runReading(passages, model, startIndex, viewport) {
   });
   showScreen("reading");
   $("reading-controls").hidden = false;
-  let smoothed = null;
+  const recorder = new ReadingRecorder(model, sessionClock);
   let idx = startIndex;
   try {
     for (; idx < passages.length; idx++) {
       const passage = passages[idx];
       const words = renderPassage(passage.text);
-      let currentWord = -1;
+      const onset = performance.now();
+      recorder.startSentence(passage.id, onset, (x, y) => wordAt(words, x, y));
       control = null;
-      events.push({ type: "passage_onset", t: now(), passage: passage.id });
+      const onsetT = (onset - sessionClock) / 1000;
+      events.push({ type: "passage_onset", t: onsetT, passage: passage.id });
       events.push({
         type: "areas",
-        t: now(),
+        t: onsetT,
         passage: passage.id,
         detail: JSON.stringify(words.map((w) => {
           const r = w.getBoundingClientRect();
@@ -388,44 +394,18 @@ async function runReading(passages, model, startIndex, viewport) {
         })),
       });
       while (!control) {
-        const signal = await nextFrame();
+        const shown = recorder.frame(await nextFrame(), {
+          now: performance.now(),
+          width: window.innerWidth,
+          height: window.innerHeight,
+          resized: resizedFrom(viewport),
+        });
+        if (!shown) continue;
         clearOverlay();
-        let highlighted = -1;
-        let note = "";
-        const t = now();
-        const resized = resizedFrom(viewport);
-        if (!usable(signal)) {
-          note = signal ? "blink" : "searching for your eyes";
-          if (smoothed) drawDot(smoothed[0], smoothed[1], false);
-        } else {
-          const [nx, ny] = model.map(signal);
-          if (Number.isFinite(nx) && Number.isFinite(ny)) {
-            smoothed = smoothed
-              ? [EMA_ALPHA * nx + (1 - EMA_ALPHA) * smoothed[0], EMA_ALPHA * ny + (1 - EMA_ALPHA) * smoothed[1]]
-              : [nx, ny];
-            const drift = model.poseDriftDegrees(signal);
-            const valid = drift <= DRIFT_LIMIT_DEG && !resized;
-            const gx = clamp01(smoothed[0]) * window.innerWidth;
-            const gy = clamp01(smoothed[1]) * window.innerHeight;
-            events.push({ type: "gaze", t, x: Math.round(gx), y: Math.round(gy), valid });
-            if (valid) {
-              highlighted = wordAt(words, gx, gy);
-              if (highlighted >= 0 && highlighted !== currentWord) {
-                events.push({ type: "word_enter", t, passage: passage.id, word: highlighted });
-                currentWord = highlighted;
-              }
-            } else if (resized) {
-              note = "the window was moved or resized since calibration; recalibrate";
-            } else {
-              note = "you have moved; recalibrate";
-            }
-            drawDot(smoothed[0], smoothed[1], valid);
-          } else {
-            note = "tracking lost";
-          }
-        }
-        words.forEach((w, i) => w.classList.toggle("hit", i === highlighted));
-        $("reading-note").textContent = note;
+        events.push(...shown.events);
+        if (shown.dot) drawDot(shown.dot[0], shown.dot[1], shown.valid);
+        words.forEach((w, i) => w.classList.toggle("hit", i === shown.highlighted));
+        $("reading-note").textContent = shown.note;
       }
       events.push({ type: "passage_offset", t: now(), passage: passage.id });
       if (control === "recalibrate") return { status: "recalibrate", index: idx };
@@ -499,6 +479,8 @@ async function run() {
     setHint("Waiting for camera permission...");
     await startCamera();
   } catch (err) {
+    // A camera that started before a later step failed would otherwise stay on.
+    stopCamera(video);
     const note = $("intro-error");
     note.hidden = false;
     note.textContent = startupErrorMessage(err);
@@ -521,12 +503,11 @@ async function run() {
     const model = HeadAwareModel.fit(signals, targets, RIDGE);
     const cvError = crossValidatedError(signals, targets, RIDGE, groups);
     const accepted = await confirmCalibration(cvError);
+    const camera = { w: video.videoWidth, h: video.videoHeight };
     events.push({
       type: "calibration",
       t: now(),
-      detail:
-        `cv_error=${cvError.toFixed(4)} accepted=${accepted} ` +
-        `viewport=${viewport.w}x${viewport.h} dpr=${window.devicePixelRatio || 1}`,
+      detail: calibrationDetail(cvError, accepted, viewport, window.devicePixelRatio || 1, camera),
     });
     if (!accepted) continue;
     setHint("Next sentence: button or SPACE. Recalibrate: button or C. Finish: button or Esc.");
@@ -539,12 +520,13 @@ async function run() {
     break;
   }
   events.push({ type: "session_end", t: now() });
-  const gaze = events.filter((e) => e.type === "gaze");
-  const trusted = gaze.filter((e) => e.valid);
+  stopCamera(video);
+  const gaze = gazeCounts(events);
   $("done-text").innerHTML =
     `<h2>Done</h2><p>Recorded ${events.length} events in your browser ` +
-    `(${gaze.length} gaze, ${trusted.length} trusted). Nothing was uploaded. ` +
-    "You can download the log as a CSV, which is created and saved locally.</p>";
+    `(${gaze.rows} gaze rows, ${gaze.trusted} trusted, ${gaze.percent}%). ` +
+    "Nothing was uploaded, and the camera is now off. You can download the log as a " +
+    "CSV, which is created and saved locally.</p>";
   showScreen("done");
   setHint("");
 }

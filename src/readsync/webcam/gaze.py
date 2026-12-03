@@ -1,16 +1,15 @@
 """Head-pose-aware webcam gaze model.
 
 The iris feature alone is confounded by head orientation, so even a good
-polynomial calibration drifts when the head turns. This model adds the head yaw
-and pitch as inputs, so the calibration can compensate for the head pose the
-reader actually held, and it reports how far the head is outside the range of
-poses seen during calibration, so gaze can be flagged when the reader has moved
-too far to trust.
+polynomial calibration drifts when the head turns. This model adds head yaw and
+pitch as inputs, which lets the calibration compensate for the head pose the reader
+held. It also reports how far the head is outside the range of poses seen during
+calibration, so that gaze can be flagged once the head has turned too far.
 
-The fit is a regularised linear least squares over an explicit design that mixes a
+The fit is a regularised linear least squares over a design that combines a
 second-order polynomial in the iris feature with head-pose terms and their products
-with the feature, so head pose can rescale the feature, not only shift it.
-Only reading the signals from a frame needs a camera.
+with the feature. The products let head pose rescale the feature as well as shift
+it. Only the extraction of signals from each frame needs a camera.
 """
 
 from __future__ import annotations
@@ -30,19 +29,23 @@ __all__ = [
 ]
 
 # Twelve design terms: a second-order polynomial in the iris feature, linear head
-# yaw and pitch, and the products of head pose with the iris feature. The pose-by-
-# feature products let head pose change the gain of the feature, not only add an
-# offset, which is what a still-head calibration held at two poses needs in order to
-# fit both poses instead of averaging them. The model has no roll terms. The iris
-# feature is measured in the eye's own axes, which on a square frame keeps it
-# stable when the head and eyes roll together, but a reader who rolls the head
-# while looking at the same point turns the eyes within the head, which changes
-# the feature. Head roll
-# during reading therefore adds error that the model does not correct.
-_N_TERMS = 12
+# yaw and pitch, and the products of head pose with the iris feature. The products
+# let head pose change the gain of the feature as well as add an offset. Without
+# them, a calibration that holds the head still at each of two poses would have to
+# fit both poses with one gain. The model has no roll terms. The iris feature is
+# measured in the eye's own axes, which on a square frame keeps it stable when the
+# head and eyes roll together. A reader who rolls the head while looking at the
+# same point, however, turns the eyes within the head and changes the feature.
+# Head roll during reading therefore adds error that the model does not correct.
+_TERMS = (
+    "1", "fx", "fy", "fx*fx", "fy*fy", "fx*fy", "yaw", "pitch",
+    "yaw*fx", "yaw*fy", "pitch*fx", "pitch*fy",
+)
+_N_TERMS = len(_TERMS)
 
 
 def _design(signals: GazeSignals) -> list[float]:
+    """The values of the design terms for one frame, in the order of ``_TERMS``."""
     fx, fy = signals.fx, signals.fy
     yaw, pitch = signals.yaw, signals.pitch
     return [
@@ -81,11 +84,12 @@ class HeadAwareGazeModel:
     """Maps gaze signals to a normalised screen position, compensating head pose.
 
     ``pose_lo`` and ``pose_hi`` are the per-axis range of head orientation seen
-    during calibration. Calibrating at more than one head position widens that
-    range and gives the yaw and pitch terms something to learn from. The model is
+    during calibration. Calibrating with the head turned to more than one angle
+    widens that range and gives the yaw and pitch terms something to learn from.
+    Leaning in or back changes no angle, so it gives them nothing. The model is
     supported by data only near the calibrated poses. With two poses, head
-    positions inside the per-axis range but away from the line between them are
-    extrapolated, and :meth:`pose_drift_degrees` does not flag them.
+    orientations inside the per-axis range but away from the line between them
+    are extrapolated, and :meth:`pose_drift_degrees` does not flag them.
     """
 
     coeffs_x: list[float]
@@ -122,6 +126,21 @@ class HeadAwareGazeModel:
         nx = sum(c * v for c, v in zip(self.coeffs_x, terms, strict=True))
         ny = sum(c * v for c, v in zip(self.coeffs_y, terms, strict=True))
         return nx, ny
+
+    def describe(self) -> dict[str, object]:
+        """The fitted map and the calibrated pose range, for the session record.
+
+        ``terms`` names the design term that each coefficient multiplies, and the
+        pose range gives yaw, pitch and roll in radians.
+        """
+        return {
+            "model": "head-aware",
+            "terms": list(_TERMS),
+            "coeffs_x": list(self.coeffs_x),
+            "coeffs_y": list(self.coeffs_y),
+            "pose_lo": list(self.pose_lo),
+            "pose_hi": list(self.pose_hi),
+        }
 
     def pose_drift_degrees(self, signals: GazeSignals) -> float:
         """How far the head is outside the calibrated pose range, in degrees.
@@ -167,12 +186,11 @@ def cross_validated_error(
     For each group, the model is fitted on the others and then used to predict the
     held-out group's points. The mean predicted-to-true distance is an
     out-of-sample estimate of calibration error, since no point is scored by a
-    model that saw it. It refers to still calibration targets and does not
-    measure accuracy during reading. With
-    multi-pose calibration, ``groups`` labels each point with its screen target, so
-    a target's samples at every head pose are held out together and a pose seen for
-    that target elsewhere cannot leak in. Without ``groups``, each point is its own
-    group, the plain leave-one-out case.
+    model that saw it. It refers to still calibration targets and does not measure
+    accuracy during reading. With multi-pose calibration, ``groups`` labels each
+    point with its screen target, so a target's samples at every head pose are held
+    out together and a pose seen for that target elsewhere cannot leak in. Without
+    ``groups``, each point is its own group, the plain leave-one-out case.
     """
     n = len(centres)
     if n != len(targets):

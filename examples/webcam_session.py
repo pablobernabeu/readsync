@@ -8,11 +8,21 @@ Requirements:
 
     pip install -e ".[present,webcam]"   # from the repository root: PsychoPy and MediaPipe
 
-The estimator needs a calibration for each participant. The placeholder below is
-fitted from a few synthetic points so that the script runs as a check of the
-wiring. A study fits a ``HeadAwareGazeModel`` from the reader's own eyes, as
-examples/webcam_live_demo.py does, and passes it as ``model``. With no camera
-attached, the session still completes and records no gaze.
+Fetch the FaceLandmarker model into models/ first, as models/README.md
+describes.
+
+The estimator needs a calibration for each participant, fitted before the
+session. The placeholder below is fitted from a few synthetic points so that the
+script runs as a check of the set-up. A study fits a ``HeadAwareGazeModel`` from
+the reader's own eyes, as examples/webcam_live_demo.py does, and passes it as
+``model``. It also passes the calibration's outcome, such as the model's
+cross-validated error, to ``WebcamTracker`` as ``calibration_note``. The session
+logs the note as its calibration event, and its ``session_start`` event records
+the tracker's settings, the fitted map and the SHA-256 of the model file.
+
+Without a camera, the session stops with an error before it writes any record.
+To try the script without one, pass ``frame_timeout=None`` to ``WebcamTracker``,
+and the session then completes and records no gaze.
 """
 
 from __future__ import annotations
@@ -40,7 +50,7 @@ STIMULI = HERE.parent / "stimuli" / "controlled_freq_en.json"
 def _placeholder_calibration() -> AffineCalibration:
     # Stand-in only. A real study fits this from the reader's own eye while they
     # look at known screen positions. These synthetic pairs map a centred iris
-    # feature to the middle of the screen so the wiring can be exercised.
+    # feature to the middle of the screen.
     features = [(0.4, 0.4), (0.6, 0.4), (0.4, 0.6), (0.6, 0.6), (0.5, 0.5)]
     targets = [(0.3, 0.3), (0.7, 0.3), (0.3, 0.7), (0.7, 0.7), (0.5, 0.5)]
     return AffineCalibration.fit(features, targets)
@@ -58,7 +68,12 @@ def main() -> None:
     estimator = MediaPipeIrisEstimator(
         calibration=_placeholder_calibration(), model_path=str(MODEL)
     )
-    tracker = WebcamTracker(estimator=estimator, screen_size=size, max_rate_hz=30.0)
+    tracker = WebcamTracker(
+        estimator=estimator,
+        screen_size=size,
+        max_rate_hz=30.0,
+        calibration_note="placeholder affine map fitted to synthetic points",
+    )
 
     log = EventLog(f"data/{participant}-s1.log", key=data_key)
     session = ReadingSession(
