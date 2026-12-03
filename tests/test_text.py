@@ -6,7 +6,16 @@ import re
 
 import pytest
 
-from readsync.text import FixedWidthLayout, Passage, interest_areas, locate, tokenise
+from readsync.text import (
+    FixedWidthLayout,
+    Passage,
+    Region,
+    interest_areas,
+    locate,
+    region_at,
+    regions_at,
+    tokenise,
+)
 
 
 def test_tokenise_records_character_spans() -> None:
@@ -87,3 +96,20 @@ def test_a_no_break_run_longer_than_a_line_still_wraps() -> None:
 def test_characters_that_do_not_take_one_cell_are_refused(text: str, code_point: str) -> None:
     with pytest.raises(ValueError, match=re.escape(code_point)):
         interest_areas(tokenise(text), FixedWidthLayout())
+
+
+def test_regions_at_returns_every_region_containing_the_word() -> None:
+    sentence = Region(id="s1", start=0, end=6, layer="syntax")
+    target = Region(id="t1", start=2, end=3, layer="vocabulary")
+    assert regions_at([sentence, target], 2) == [sentence, target]
+    assert regions_at([sentence, target], 4) == [sentence]
+    assert regions_at([sentence, target], 7) == []
+
+
+def test_region_at_is_deprecated_because_it_returns_only_the_first_region() -> None:
+    sentence = Region(id="s1", start=0, end=6, layer="syntax")
+    target = Region(id="t1", start=2, end=3, layer="vocabulary")
+    with pytest.warns(DeprecationWarning, match="regions_at"):
+        assert region_at([sentence, target], 2) == sentence
+    with pytest.warns(DeprecationWarning):
+        assert region_at([target], 4) is None

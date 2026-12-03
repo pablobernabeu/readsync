@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+import warnings
 from dataclasses import dataclass, field
 
 __all__ = [
@@ -26,6 +27,7 @@ __all__ = [
     "Passage",
     "Region",
     "region_at",
+    "regions_at",
     "tokenise",
     "interest_areas",
     "locate",
@@ -77,12 +79,28 @@ class Region:
         return self.start <= word_index < self.end
 
 
+def regions_at(regions: list[Region], word_index: int) -> list[Region]:
+    """Return every region containing ``word_index``, in annotation order.
+
+    Regions may nest or overlap, as a target word inside a sentence-level
+    region does, so a word can lie in several.
+    """
+    return [region for region in regions if region.contains_word(word_index)]
+
+
 def region_at(regions: list[Region], word_index: int) -> Region | None:
-    """Return the first region containing ``word_index``, or ``None``."""
-    for region in regions:
-        if region.contains_word(word_index):
-            return region
-    return None
+    """Return the first region containing ``word_index``, or ``None``.
+
+    Deprecated, because a word can lie in several nested or overlapping
+    regions and this returns only the first. Use :func:`regions_at`.
+    """
+    warnings.warn(
+        "region_at returns only the first region containing the word; use regions_at",
+        DeprecationWarning,
+        stacklevel=2,
+    )
+    found = regions_at(regions, word_index)
+    return found[0] if found else None
 
 
 @dataclass(frozen=True)
