@@ -54,7 +54,10 @@ webcam = ["mediapipe>=0.10,<0.11,!=0.10.30,!=0.10.31"]
 stimuli = ["wordfreq>=3.1.1,<4"]
 # Lab Streaming Layer marker transport for EEG co-registration.
 lsl = ["pylsl>=1.16"]
-dev = ["pytest>=8", "ruff>=0.5", "mypy>=1.10"]
+# The problems that a linter or a type checker reports change from one release to
+# the next, so the development tools are pinned, and CI and a contributor's machine
+# run the same versions. An update is then a change of its own, checked by CI.
+dev = ["pytest==9.2.0", "ruff==0.17.6", "mypy==2.4.1"]
 
 [project.urls]
 Homepage = "https://github.com/pablobernabeu/readsync"
