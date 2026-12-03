@@ -21,6 +21,11 @@ session polls the tracker once per frame. Each ``passage_offset`` gives the
 number of frames in the passage as ``frames`` and, where the presenter reports
 them, the frames it dropped as ``dropped_frames``.
 
+``session_start`` records the readsync and Python versions and the platform,
+the time in UTC at which the session started, the layout from which the word
+boxes are computed and a SHA-256 digest of each passage's text, so that the log
+shows which software and materials produced it.
+
 Each passage is one tracker trial. Recording starts at the passage and stops at
 its end, and the drift check runs before recording starts, while the tracker is
 idle, which is the order SR Research's trial structure requires.
@@ -41,11 +46,15 @@ them.
 
 from __future__ import annotations
 
+import hashlib
+import platform
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
+from datetime import datetime, timezone
 from typing import Protocol, runtime_checkable
 
+from ._version import __version__
 from .markers import Marker, MarkerSink, NullMarkerSink
 from .security import NetworkGuard
 from .stimuli import Question, StimulusItem
@@ -450,6 +459,34 @@ class ReadingSession:
             layouts.append(areas)
         return layouts
 
+    def _record(self, items: list[StimulusItem]) -> dict[str, object]:
+        """What ``session_start`` records about the software and materials.
+
+        Computed before the tracker connects, so that a passage id given to two
+        different texts fails before the participant is calibrated.
+        """
+        hashes: dict[str, str] = {}
+        for item in items:
+            passage = item.passage
+            digest = hashlib.sha256(passage.text.encode("utf-8")).hexdigest()
+            if hashes.setdefault(passage.id, digest) != digest:
+                raise ValueError(
+                    f"the passage id {passage.id!r} is given to two different texts, so the "
+                    "log could not say which one its events refer to"
+                )
+        record: dict[str, object] = {
+            "passages_sha256": hashes,
+            "layout": asdict(self.layout),
+            "software": {
+                "readsync": __version__,
+                "python": platform.python_version(),
+                # The platform string gives the operating system, its release
+                # and the processor, never the computer's name or its user.
+                "platform": platform.platform(),
+            },
+        }
+        return record
+
     def _describe(self) -> dict[str, object]:
         """The settings that the tracker and presenter report, for the record."""
         settings: dict[str, object] = {}
@@ -530,6 +567,7 @@ class ReadingSession:
                 "so gaze would not line up with the words"
             )
         layouts = self._lay_out(items)
+        record = self._record(items)
         session_id = uuid.uuid4().hex
         end: dict[str, object] = {"status": "aborted"}
         started = False
@@ -551,7 +589,9 @@ class ReadingSession:
                     "t": self._now(),
                     "participant": self.participant,
                     "session": session_id,
+                    "started_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                     "planned": [item.passage.id for item in items],
+                    **record,
                     **self._describe(),
                 }
             )
