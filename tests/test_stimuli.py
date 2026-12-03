@@ -697,6 +697,18 @@ def test_the_examples_show_a_list_of_a_bundled_set_in_the_order_of_the_seed(
     assert start["planned"] == [item.passage.id for item in chosen]
 
 
+@pytest.mark.parametrize("script", ["run_session.py", "webcam_session.py"])
+def test_the_examples_help_shows_the_docstring_as_written(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], script: str
+) -> None:
+    path = _ROOT / "examples" / script
+    doc = runpy.run_path(str(path), run_name="example")["__doc__"]
+    monkeypatch.setattr(sys, "argv", [script, "--help"])
+    with pytest.raises(SystemExit):
+        runpy.run_path(str(path), run_name="__main__")
+    assert doc in capsys.readouterr().out
+
+
 def test_without_options_webcam_session_shows_list_0_in_a_new_order(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

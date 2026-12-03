@@ -104,7 +104,11 @@ def main(list_number: int = 0, seed: int | None = None) -> None:
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
+    # The raw formatter keeps the docstring's paragraphs and its indented
+    # commands, which the default formatter runs into one paragraph.
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     parser.add_argument("--list", type=int, default=0,
                         help="presentation list to show. Each list holds one member of each "
                              "matched pair, and a participant's running number can be given "

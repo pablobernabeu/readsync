@@ -515,6 +515,15 @@ def test_without_options_the_demo_shows_list_0_in_a_new_order_and_records_it(
     assert orders[0] != orders[1]
 
 
+def test_the_demos_help_shows_the_docstring_as_written(
+    demo: ModuleType, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(sys, "argv", ["webcam_live_demo.py", "--help"])
+    with pytest.raises(SystemExit):
+        demo.main()
+    assert demo.__doc__ in capsys.readouterr().out
+
+
 def _main_with_a_refused_model(
     demo: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, error: str
 ) -> tuple[Path, list[int]]:

@@ -397,7 +397,11 @@ def run_reading(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
+    # The raw formatter keeps the docstring's paragraphs and its indented
+    # commands, which the default formatter runs into one paragraph.
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     parser.add_argument("--camera", type=int, default=0, help="camera index")
     parser.add_argument("--model", type=Path, default=DEFAULT_MODEL, help="FaceLandmarker model")
     parser.add_argument("--stimuli", default="controlled_freq_en",
