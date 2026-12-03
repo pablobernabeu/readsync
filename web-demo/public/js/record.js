@@ -8,6 +8,8 @@ export const BLINK_OPENNESS = 0.15;
 // Values well outside these ranges come from a lost face.
 export const FX_RANGE = [-0.6, 1.6];
 export const FY_RANGE = [-1.6, 1.6];
+// The weight of each new estimate in the exponential smoothing of the dot and the
+// highlighted word. The log records each frame's own estimate.
 export const EMA_ALPHA = 0.35;
 export const DRIFT_LIMIT_DEG = 12;
 
@@ -33,10 +35,13 @@ export class ReadingRecorder {
   }
 
   // wordAt(x, y) gives the index of the word at a point in window pixels, or -1.
+  // The smoothing starts afresh, so the dot does not glide over the new sentence
+  // from where the reader looked in the last one.
   startSentence(passage, wordAt) {
     this.passage = passage;
     this.wordAt = wordAt;
     this.currentWord = -1;
+    this.smoothed = null;
   }
 
   // Takes one frame's signals, or null, at session time t, with the window's
@@ -63,17 +68,22 @@ export class ReadingRecorder {
         ]
       : [nx, ny];
     const drift = this.model.poseDriftDegrees(signal);
-    shown.valid = drift <= DRIFT_LIMIT_DEG && !resized;
+    const valid = drift <= DRIFT_LIMIT_DEG && !resized;
+    shown.valid = valid;
     shown.dot = this.smoothed;
-    const gx = clamp01(this.smoothed[0]) * width;
-    const gy = clamp01(this.smoothed[1]) * height;
-    shown.events.push({ type: "gaze", t, x: Math.round(gx), y: Math.round(gy), valid: shown.valid });
-    if (shown.valid) {
-      shown.highlighted = this.wordAt(gx, gy);
-      if (shown.highlighted >= 0 && shown.highlighted !== this.currentWord) {
-        shown.events.push({ type: "word_enter", t, passage: this.passage, word: shown.highlighted });
-        this.currentWord = shown.highlighted;
+    // The log and the word entries take this frame's own estimate, since the lag
+    // of the smoothing would enter words the reader passed over.
+    const gx = clamp01(nx) * width;
+    const gy = clamp01(ny) * height;
+    shown.events.push({ type: "gaze", t, x: Math.round(gx), y: Math.round(gy), valid });
+    if (valid) {
+      const word = this.wordAt(gx, gy);
+      if (word >= 0 && word !== this.currentWord) {
+        shown.events.push({ type: "word_enter", t, passage: this.passage, word });
+        this.currentWord = word;
       }
+      const [sx, sy] = this.smoothed;
+      shown.highlighted = this.wordAt(clamp01(sx) * width, clamp01(sy) * height);
     } else if (resized) {
       shown.note = "the window was moved or resized since calibration; recalibrate";
     } else {

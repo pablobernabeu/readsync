@@ -18,6 +18,8 @@ The reading stage shows sentences from the controlled frequency set with a live 
 
 At the end, the reader can download the in-browser event log as a CSV with the columns `type,t,passage,word,x,y,valid,detail` and the event types `session_start`, `calibration`, `passage_onset`, `areas`, `gaze`, `word_enter`, `passage_offset`, `recalibrate` and `session_end`. A calibration event records the cross-validated error, whether it was accepted, the window size and the device pixel ratio. An `areas` event records each word's box in window pixels as JSON, so gaze can be assigned to words again after the session. All times share one session clock.
 
+Gaze rows and word entries hold each frame's own estimate. Only the dot and the box on screen are smoothed, and the smoothing starts afresh with each sentence. A word entry marks the first frame whose estimate falls on a new word, so word entries are not fixations. To measure reading on words, detect fixations in the gaze rows and assign them to words with the `areas` boxes.
+
 Gaze is estimated once per new video frame in browsers that offer `requestVideoFrameCallback`, and once per display refresh in others. During reading, the dot turns amber and the page asks for a recalibration once the head turns more than 12° beyond the range seen during calibration, or once the window moves or its width or height changes by more than 3%. During blinks, the last gaze position is held. A recalibration closes the interrupted sentence in the log, and reading resumes at that sentence.
 
 ## Limits

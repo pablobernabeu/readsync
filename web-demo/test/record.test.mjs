@@ -65,3 +65,27 @@ test("a frame whose estimate is not finite reports that tracking was lost", () =
   assert.equal(shown.note, "tracking lost");
   assert.equal(shown.dot, null);
 });
+
+test("gaze rows and word entries take each frame's own estimate", () => {
+  const recorder = reading();
+  const first = recorder.frame(signal(...centre(0)), 1, WINDOW);
+  const second = recorder.frame(signal(...centre(4)), 2, WINDOW);
+  assert.deepEqual([...first.events, ...second.events], [
+    { type: "gaze", t: 1, x: 100, y: 250, valid: true },
+    { type: "word_enter", t: 1, passage: "s1", word: 0 },
+    { type: "gaze", t: 2, x: 900, y: 250, valid: true },
+    { type: "word_enter", t: 2, passage: "s1", word: 4 },
+  ]);
+  // The dot and the highlighted word follow the smoothed point, which lags behind.
+  assert.deepEqual(second.dot, [0.35 * 0.9 + 0.65 * 0.1, 0.5]);
+  assert.equal(second.highlighted, 1);
+});
+
+test("the smoothing starts afresh with each sentence", () => {
+  const recorder = reading();
+  for (const t of [1, 2, 3]) recorder.frame(signal(...centre(4)), t, WINDOW);
+  recorder.startSentence("s2", wordAt);
+  const shown = recorder.frame(signal(...centre(0)), 4, WINDOW);
+  assert.deepEqual(shown.dot, centre(0));
+  assert.equal(shown.highlighted, 0);
+});

@@ -1,0 +1,203 @@
+"""Tests of examples/webcam_live_demo.py, driven by scripted frames and signals.
+
+The demo needs OpenCV and NumPy, which come with the ``webcam`` extra, so these
+tests are skipped without them. The window calls are replaced by stand-ins that
+record what would have been drawn. web-demo/test/record.test.mjs checks the
+browser demo on the same cases.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import time
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+import pytest
+
+from readsync import EventLog, new_data_key
+from readsync.text import Passage
+from readsync.webcam import GazeSignals
+
+_DEMO = Path(__file__).resolve().parent.parent / "examples" / "webcam_live_demo.py"
+_TEXT = "the cat sat on the mat by the door"
+
+
+@pytest.fixture(scope="module")
+def demo() -> ModuleType:
+    pytest.importorskip("cv2")
+    pytest.importorskip("numpy")
+    spec = importlib.util.spec_from_file_location("webcam_live_demo", _DEMO)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _gaze(nx: float, ny: float, *, drift: float = 0.0, openness: float = 0.3) -> GazeSignals:
+    """Signals that :class:`_Model` maps to ``(nx, ny)``, with the given drift.
+
+    The iris feature is kept plausible, and the screen position and the drift
+    travel in the head-pose fields, which the demo passes to the model unread.
+    """
+    return GazeSignals(fx=0.5, fy=0.0, yaw=nx, pitch=ny, roll=drift, openness=openness)
+
+
+class _Model:
+    """Maps each frame to the screen position that its signals carry."""
+
+    def map(self, signals: GazeSignals) -> tuple[float, float]:
+        return signals.yaw, signals.pitch
+
+    def pose_drift_degrees(self, signals: GazeSignals) -> float:
+        return signals.roll
+
+
+class _Camera:
+    """A camera that always returns a small blank frame."""
+
+    def __init__(self, np: Any) -> None:
+        self._frame = np.zeros((8, 8, 3), np.uint8)
+
+    def read(self) -> tuple[bool, Any]:
+        return True, self._frame.copy()
+
+
+class _Reader:
+    """Gives one scripted frame's signals per call.
+
+    A frame is the index of a word on the passage on screen, which gives gaze at
+    that word's centre, or the signals themselves, or ``None`` for no face. The
+    words' boxes are those the demo computed for the passage, as captured by
+    :func:`_read`.
+    """
+
+    def __init__(self, frames: list[object], areas: list[list[Any]], size: tuple[int, int]):
+        self._frames = list(frames)
+        self._areas = areas
+        self._size = size
+
+    def signals(self, rgb: Any) -> GazeSignals | None:
+        frame = self._frames.pop(0)
+        if not isinstance(frame, int):
+            return frame  # type: ignore[return-value]
+        area = self._areas[-1][frame]
+        width, height = self._size
+        return _gaze((area.x1 + area.x2) / 2 / (width - 1), (area.y1 + area.y2) / 2 / (height - 1))
+
+
+class _Reading:
+    """What one run of ``run_reading`` logged and drew."""
+
+    def __init__(self, status: str, events: list[dict[str, Any]], dots: list[list[Any]],
+                 notes: list[list[str]], areas: list[list[Any]]) -> None:
+        self.status = status
+        self.events = events
+        self.dots = dots  # per passage, the centre of the gaze dot in each frame
+        self.notes = notes  # per passage, the note shown in each frame, or ""
+        self.areas = areas  # per passage, the word boxes
+
+    def of_type(self, kind: str) -> list[dict[str, Any]]:
+        return [e for e in self.events if e["type"] == kind]
+
+
+def _read(
+    demo: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    passages: list[list[object]],
+) -> _Reading:
+    """Run ``run_reading`` over one passage per list of frames.
+
+    SPACE is pressed on the last frame of each passage, so each frame is read
+    and shown once.
+    """
+    areas: list[list[Any]] = []
+    dots: list[list[Any]] = []
+    notes: list[list[str]] = []
+    real_areas = demo.interest_areas
+
+    def interest_areas(words: Any, layout: Any) -> list[Any]:
+        areas.append(real_areas(words, layout))
+        dots.append([])
+        notes.append([])
+        return areas[-1]
+
+    real_circle = demo.cv2.circle
+
+    def circle(canvas: Any, centre: Any, radius: int, *args: Any) -> Any:
+        if radius == 9:  # the gaze dot
+            dots[-1].append(centre)
+        return real_circle(canvas, centre, radius, *args)
+
+    real_text = demo.cv2.putText
+    note = [""]
+
+    def put_text(canvas: Any, text: str, origin: Any, *args: Any) -> Any:
+        if origin == (40, 60):  # the note
+            note[0] = text
+        return real_text(canvas, text, origin, *args)
+
+    keys = iter([key for frames in passages for key in [255] * (len(frames) - 1) + [32]])
+
+    def wait_key(delay: int) -> int:
+        # The demo waits for a key once per frame, after drawing it.
+        notes[-1].append(note[0])
+        note[0] = ""
+        return next(keys)
+
+    monkeypatch.setattr(demo, "interest_areas", interest_areas)
+    monkeypatch.setattr(demo.cv2, "circle", circle)
+    monkeypatch.setattr(demo.cv2, "putText", put_text)
+    monkeypatch.setattr(demo.cv2, "imshow", lambda *args: None)
+    monkeypatch.setattr(demo.cv2, "waitKey", wait_key)
+    log = EventLog(tmp_path / "s.log", key=new_data_key())
+    status, _ = demo.run_reading(
+        _Camera(demo.np),
+        _Reader([f for frames in passages for f in frames], areas, (demo.WIDTH, demo.HEIGHT)),
+        _Model(),
+        [Passage(id=f"p{i + 1}", text=_TEXT) for i in range(len(passages))],
+        log,
+        clock=time.perf_counter(),
+    )
+    return _Reading(status, log.events(), dots, notes, areas)
+
+
+def _centre(demo: ModuleType, area: Any) -> tuple[float, float]:
+    """The point in window pixels that gaze at the centre of a word's box maps to."""
+    width, height = demo.WIDTH, demo.HEIGHT
+    nx = (area.x1 + area.x2) / 2 / (width - 1)
+    ny = (area.y1 + area.y2) / 2 / (height - 1)
+    return nx * (width - 1), ny * (height - 1)
+
+
+def _logged(demo: ModuleType, area: Any) -> tuple[float, float]:
+    x, y = _centre(demo, area)
+    return round(x, 1), round(y, 1)
+
+
+def _drawn(demo: ModuleType, area: Any) -> tuple[int, int]:
+    x, y = _centre(demo, area)
+    return int(x), int(y)
+
+
+def test_gaze_rows_and_word_entries_take_each_frames_own_estimate(
+    demo: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    reading = _read(demo, monkeypatch, tmp_path, [[0, 0, 5]])
+    words = reading.areas[0]
+    logged = [(e["x"], e["y"]) for e in reading.of_type("gaze")]
+    assert logged == [_logged(demo, words[0]), _logged(demo, words[0]), _logged(demo, words[5])]
+    assert [e["word"] for e in reading.of_type("word_enter")] == [0, 5]
+    # The dot is smoothed, so it lags behind the reader's jump to word 5.
+    assert reading.dots[0][2][0] < _drawn(demo, words[5])[0]
+
+
+def test_the_smoothing_starts_afresh_with_each_passage(
+    demo: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    reading = _read(demo, monkeypatch, tmp_path, [[5, 5, 5], [0, 0]])
+    assert reading.dots[1][0] == _drawn(demo, reading.areas[1][0])
+    second_passage = [e for e in reading.of_type("word_enter") if e["passage"] == "p2"]
+    assert [e["word"] for e in second_passage] == [0]

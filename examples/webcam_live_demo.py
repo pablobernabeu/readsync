@@ -7,14 +7,16 @@ that it exports to CSV. It uses readsync for the gaze signals, the head-aware
 calibration, the interest areas, the log and the export, and OpenCV for the
 camera and the window.
 
-Calibration runs at two head positions by default (set with --poses),
-so the model can learn how head yaw and pitch shift the mapping. Its error is
-estimated by cross-validation that holds out each target at every position, and
-the calibration can be redone before reading starts. While reading, the dot turns
-amber and asks for a recalibration once the head turns more than 12 degrees
-beyond the calibrated range, and during blinks the last gaze position is held.
-All events share one session clock, including across recalibrations, and each
-calibration is logged with its cross-validated error.
+Calibration runs at two head positions by default (set with --poses), so the model
+can learn how head yaw and pitch shift the mapping. Its error is estimated by
+cross-validation that holds out each target at every position, and the calibration
+can be redone before reading starts. While reading, the dot turns amber and asks
+for a recalibration once the head turns more than 12 degrees beyond the calibrated
+range, and during blinks the last gaze position is held. The log records each
+frame's own gaze estimate and the word it falls on. Only the dot and the
+highlighted word are smoothed. All events share one session clock, including
+across recalibrations, and each calibration is logged with its cross-validated
+error.
 
 Webcam gaze is coarse and noisy, so sit facing a light so that your face is evenly
 lit, keep your head reasonably still and recalibrate when prompted.
@@ -89,7 +91,9 @@ DRIFT_LIMIT_DEG = 12.0
 MAX_CV_ERROR = 0.06
 # Ridge penalty for the calibration fit.
 RIDGE = 1e-3
-# Exponential smoothing of the gaze point. Lower is steadier but lags more.
+# The weight of each new estimate in the exponential smoothing of the dot and the
+# highlighted word. Lower is steadier but lags more. The log records each frame's
+# own estimate.
 EMA_ALPHA = 0.35
 # Give up on a camera that stops returning frames rather than spin forever.
 MAX_DROPPED_FRAMES = 300
@@ -225,13 +229,15 @@ def run_reading(
     times stay on one session clock across recalibrations.
     """
     layout = FixedWidthLayout(char_width=20, line_height=54, max_chars_per_line=54, x0=90, y0=210)
-    smoothed: tuple[float, float] | None = None
     for idx in range(start, len(passages)):
         passage = passages[idx]
         areas = interest_areas(passage.words, layout)
         log.append({"type": "passage_onset", "t": time.perf_counter() - clock,
                     "passage": passage.id})
         current_word: int | None = None
+        # The smoothing starts afresh, so the dot does not glide over the new
+        # passage from where the reader looked in the last one.
+        smoothed: tuple[float, float] | None = None
         dropped = 0
         while True:
             _, rgb = _read_rgb(cap)
@@ -267,18 +273,25 @@ def run_reading(
                         smoothed = (alpha * nx + (1 - alpha) * smoothed[0],
                                     alpha * ny + (1 - alpha) * smoothed[1])
                     valid = drift <= DRIFT_LIMIT_DEG
-                    gx = _clamp01(smoothed[0]) * (WIDTH - 1)
-                    gy = _clamp01(smoothed[1]) * (HEIGHT - 1)
+                    # The log and the word entries take this frame's own estimate,
+                    # since the lag of the smoothing would enter words the reader
+                    # passed over.
+                    gx = _clamp01(nx) * (WIDTH - 1)
+                    gy = _clamp01(ny) * (HEIGHT - 1)
                     log.append({"type": "gaze", "t": t, "x": round(gx, 1), "y": round(gy, 1),
                                 "valid": valid})
-                    hit = locate(areas, gx, gy)
-                    if hit is not None and valid:
-                        cv2.rectangle(canvas, (hit.x1, hit.y1), (hit.x2, hit.y2), (0, 215, 255), 2)
-                        if hit.word.index != current_word:
-                            log.append({"type": "word_enter", "t": t, "passage": passage.id,
-                                        "word": hit.word.index})
-                            current_word = hit.word.index
-                    cv2.circle(canvas, (int(gx), int(gy)), 9,
+                    hit = locate(areas, gx, gy) if valid else None
+                    if hit is not None and hit.word.index != current_word:
+                        log.append({"type": "word_enter", "t": t, "passage": passage.id,
+                                    "word": hit.word.index})
+                        current_word = hit.word.index
+                    sx = _clamp01(smoothed[0]) * (WIDTH - 1)
+                    sy = _clamp01(smoothed[1]) * (HEIGHT - 1)
+                    shown = locate(areas, sx, sy) if valid else None
+                    if shown is not None:
+                        cv2.rectangle(canvas, (shown.x1, shown.y1), (shown.x2, shown.y2),
+                                      (0, 215, 255), 2)
+                    cv2.circle(canvas, (int(sx), int(sy)), 9,
                                (0, 230, 0) if valid else (0, 165, 255), -1)
                     if not valid:
                         note = "you have moved; press C to recalibrate"
@@ -314,7 +327,9 @@ def main() -> None:
     parser.add_argument("--model", type=Path, default=DEFAULT_MODEL, help="FaceLandmarker model")
     parser.add_argument("--stimuli", type=Path, default=DEFAULT_STIMULI, help="stimulus JSON")
     parser.add_argument("--smoothing", type=float, default=EMA_ALPHA,
-                        help="gaze smoothing in (0, 1]; lower is steadier but lags more")
+                        help="weight of each new estimate in the smoothing of the dot, in "
+                             "(0, 1]. Lower is steadier but lags more. The log records "
+                             "each frame's own estimate")
     parser.add_argument("--poses", type=int, default=2,
                         help="head positions to calibrate at; 2 or more enables head-pose "
                              "compensation, 1 is a quick single-pose calibration")
