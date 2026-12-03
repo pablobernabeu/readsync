@@ -18,8 +18,9 @@ source has no Zipf value: it is written as null, a pair whose target is missing
 is dropped with a message, and the SUBTLEX path also prints a warning.
 
 The script writes controlled_freq_en.json, controlled_length_en.json and
-naturalistic_en.json next to itself. stimuli/README.md describes the sets, their
-licence and how published corpora can be added.
+naturalistic_en.json into src/readsync/stimulus_sets/, so that they ship inside
+the package. stimuli/README.md describes the sets, their licence and how
+published corpora can be added.
 """
 
 from __future__ import annotations
@@ -35,6 +36,8 @@ from pathlib import Path
 from typing import Any
 
 HERE = Path(__file__).resolve().parent
+# The sets are package data, so that an installed readsync can load them by name.
+OUT = HERE.parent / "src" / "readsync" / "stimulus_sets"
 sys.path.insert(0, str(HERE.parent / "src"))
 
 from readsync.stimuli import StimulusItem, StimulusSet  # noqa: E402
@@ -588,7 +591,7 @@ def build_naturalistic() -> dict[str, object]:
 
 
 def _write(name: str, data: dict[str, object]) -> None:
-    (HERE / name).write_text(
+    (OUT / name).write_text(
         json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
     )
 
@@ -641,7 +644,10 @@ def main() -> None:
     sets = [frequency["items"], length["items"], naturalistic["items"]]
     if not report_reuse(sets):
         print("  none")
-    print("wrote controlled_freq_en.json, controlled_length_en.json and naturalistic_en.json")
+    print(
+        "wrote controlled_freq_en.json, controlled_length_en.json and naturalistic_en.json "
+        f"to {OUT}"
+    )
 
 
 if __name__ == "__main__":

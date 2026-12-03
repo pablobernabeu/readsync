@@ -6,9 +6,11 @@ import importlib.util
 import json
 import re
 import string
+import sys
 import unicodedata
 import warnings
 from collections import Counter
+from importlib.resources import files
 from pathlib import Path
 from types import ModuleType
 
@@ -17,10 +19,14 @@ import pytest
 from readsync.stimuli import StimulusItem, StimulusSet, load_passages, load_stimulus_set
 from readsync.text import FixedWidthLayout, Passage, interest_areas
 
-_STIMULI = Path(__file__).resolve().parent.parent / "stimuli"
-_CONTROLLED = _STIMULI / "controlled_freq_en.json"
-_LENGTH = _STIMULI / "controlled_length_en.json"
-_NATURAL = _STIMULI / "naturalistic_en.json"
+_ROOT = Path(__file__).resolve().parent.parent
+_STIMULI = _ROOT / "stimuli"
+# The sets as the installed package serves them, so that a run against a built
+# wheel checks the files the wheel ships.
+_SETS = files("readsync") / "stimulus_sets"
+_CONTROLLED = _SETS / "controlled_freq_en.json"
+_LENGTH = _SETS / "controlled_length_en.json"
+_NATURAL = _SETS / "naturalistic_en.json"
 
 
 def test_loads_list_form(tmp_path: Path) -> None:
@@ -218,6 +224,26 @@ def test_the_bundled_sets_hold_the_build_scripts_frames() -> None:
     ):
         texts = [(item.passage.id, item.passage.text) for item in load_stimulus_set(path).items]
         assert texts == [(f"{f['pair']}{s}", f[k]) for f in frames for s, k in keys]
+
+
+def test_the_build_writes_the_sets_into_the_package(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    build = _build_script()
+    assert build.OUT == _ROOT / "src" / "readsync" / "stimulus_sets"
+    # A build from an empty SUBTLEX-UK table needs no frequency source. It drops
+    # every pair but still writes each file, which is all this test needs.
+    table = tmp_path / "subtlex.csv"
+    table.write_text("Spelling,Zipf\n", encoding="utf-8")
+    out = tmp_path / "out"
+    out.mkdir()
+    monkeypatch.setattr(build, "OUT", out)
+    monkeypatch.setattr(sys, "argv", ["build_stimuli.py", "--subtlex", str(table)])
+    build.main()
+    assert sorted(p.name for p in out.iterdir()) == sorted(p.name for p in _SETS.iterdir())
+    assert f"to {out}" in capsys.readouterr().out
+    # No copy is left where the build wrote before, so none can go stale there.
+    assert not list(_STIMULI.glob("*.json"))
 
 
 def test_the_readme_gives_the_means_the_length_build_recorded() -> None:
@@ -538,10 +564,8 @@ def test_id_with_whitespace_raises(tmp_path: Path) -> None:
 
 
 def test_the_browser_demo_uses_the_bundled_frequency_set() -> None:
-    root = Path(__file__).resolve().parent.parent
-    bundled = root / "stimuli" / "controlled_freq_en.json"
-    demo = root / "web-demo" / "public" / "stimuli" / "controlled_freq_en.json"
-    assert demo.read_bytes() == bundled.read_bytes()
+    demo = _ROOT / "web-demo" / "public" / "stimuli" / "controlled_freq_en.json"
+    assert demo.read_bytes() == _CONTROLLED.read_bytes()
 
 
 @pytest.mark.parametrize(

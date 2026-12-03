@@ -115,7 +115,7 @@ LAYOUT = FixedWidthLayout(char_width=20, line_height=54, max_chars_per_line=54, 
 
 HERE = Path(__file__).resolve().parent
 DEFAULT_MODEL = HERE.parent / "models" / "face_landmarker.task"
-DEFAULT_STIMULI = HERE.parent / "stimuli" / "controlled_freq_en.json"
+DEFAULT_STIMULI = HERE.parent / "src" / "readsync" / "stimulus_sets" / "controlled_freq_en.json"
 
 
 def _read_rgb(cap: cv2.VideoCapture) -> tuple[np.ndarray | None, np.ndarray | None]:

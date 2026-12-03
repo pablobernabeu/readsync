@@ -47,7 +47,8 @@ from readsync import (
     quality_to_json,
 )
 
-STIMULI = Path(__file__).resolve().parent.parent / "stimuli" / "naturalistic_en.json"
+SETS = Path(__file__).resolve().parent.parent / "src" / "readsync" / "stimulus_sets"
+STIMULI = SETS / "naturalistic_en.json"
 
 
 def main() -> None:

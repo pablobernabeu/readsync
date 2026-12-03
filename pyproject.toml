@@ -87,8 +87,8 @@ packages = ["src/readsync"]
 # keep EyeLink files, logs and the data/ and export/ folders out of the listed
 # folders. From the demo, it takes the README, which the main README links to, and
 # the gaze code with its tests. It also takes the copy of the frequency set, which a
-# Python test compares with stimuli/, and the asset manifest, which a Python test
-# compares with the webcam module's model URL and digest.
+# Python test compares with the package's copy, and the asset manifest, which a
+# Python test compares with the webcam module's model URL and digest.
 [tool.hatch.build.targets.sdist]
 include = [
   "/src",

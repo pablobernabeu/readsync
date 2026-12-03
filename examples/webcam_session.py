@@ -44,7 +44,7 @@ from readsync.webcam import AffineCalibration, MediaPipeIrisEstimator
 
 HERE = Path(__file__).resolve().parent
 MODEL = HERE.parent / "models" / "face_landmarker.task"
-STIMULI = HERE.parent / "stimuli" / "controlled_freq_en.json"
+STIMULI = HERE.parent / "src" / "readsync" / "stimulus_sets" / "controlled_freq_en.json"
 
 
 def _placeholder_calibration() -> AffineCalibration:
