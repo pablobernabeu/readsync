@@ -187,14 +187,18 @@ def session_quality(
     """Compute a :class:`QualityReport` from a session's events.
 
     ``events`` is the verified list from :meth:`readsync.storage.EventLog.events`
-    or :func:`log_quality`, from one session. Events that hold more than one
-    ``session_start`` raise ``ValueError``, so a session that crashed and its
-    restart, which the session logs to separate files, are reported separately.
-    Gaze samples are grouped by the passage being read, using the passage onset
-    and offset events, so between-passage intervals do not count as loss, while
-    missing samples anywhere within a passage do. A passage whose offset never
-    arrived, from a crashed or aborted session, is still reported, marked
-    incomplete.
+    or :func:`log_quality`, from one session. Gaze samples are grouped by the
+    passage being read, using the passage onset and offset events, so
+    between-passage intervals do not count as loss, while missing samples
+    anywhere within a passage do. A passage whose offset never arrived, from a
+    crashed or aborted session, is still reported, marked incomplete.
+
+    Events that hold more than one ``session_start`` raise ``ValueError``.
+    Because a session refuses a log that already holds records, a session that
+    crashed and its restart have separate logs, each with its own report. A
+    log written by readsync 0.1.0, which appended every session of a
+    participant to one log without a session identifier, is still reported
+    whole.
 
     The samples expected in a passage come from ``expected_rate_hz`` when it
     is given, and otherwise from the frames recorded with the passage's
@@ -236,8 +240,14 @@ def session_quality(
         kind = event.get("type")
         if kind == "session_start":
             # A report headed by one session's identifier, status and plan
-            # would misdescribe the passages of another.
-            if started:
+            # would misdescribe the passages of another. readsync 0.1.0 wrote
+            # no identifier and appended each session of a participant to
+            # the same log, so such a log is still reported whole.
+            if started and (
+                session is not None
+                or event.get("session") is not None
+                or str(event.get("participant")) != participant
+            ):
                 raise ValueError(
                     "the events hold more than one session, so report each session's "
                     "log separately"

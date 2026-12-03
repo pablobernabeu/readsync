@@ -290,6 +290,27 @@ def test_events_from_two_sessions_are_refused() -> None:
     assert session_quality(restart).session == "s2"
 
 
+def test_a_log_from_0_1_0_that_holds_two_sessions_is_still_reported() -> None:
+    # readsync 0.1.0 appended each session of a participant to one log and
+    # recorded no session identifier.
+    one = [
+        {"type": "session_start", "participant": "P01"},
+        {"type": "passage_onset", "t": 0.0, "passage": "p1"},
+        {"type": "passage_offset", "t": 1.0, "passage": "p1"},
+        {"type": "session_end", "participant": "P01"},
+    ]
+    two = [{**e, "passage": "p2"} if "passage" in e else e for e in one]
+    assert [p.passage for p in session_quality(one + two).passages] == ["p1", "p2"]
+    other = [{**e, "participant": "P02"} if "participant" in e else e for e in two]
+    with pytest.raises(ValueError, match="more than one session"):
+        session_quality(one + other)
+    # A session with an identifier is never reported with one without, in either order.
+    with_id = [{**e, "session": "s1"} if "participant" in e else e for e in one]
+    for joined in (with_id + two, two + with_id):
+        with pytest.raises(ValueError, match="more than one session"):
+            session_quality(joined)
+
+
 def test_without_a_rate_the_loss_is_measured_against_the_frames_polled() -> None:
     # Ten frames, on every other one of which the tracker had a new sample.
     events = [

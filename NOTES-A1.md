@@ -33,8 +33,9 @@ Each section below gives the commits, the facts that the shared documentation mu
 ## Passages left open and logs of several sessions (core 8, commits 417df63 and 3999812)
 
 - A passage still open when the next `passage_onset` arrives is reported as incomplete. It was dropped. The session never writes that order, but other producers of events can.
-- `session_quality` raises `ValueError` for events that hold more than one `session_start`, which it reported under the last session's identifier, status and plan. A session that crashed and its restart write separate logs, so each is reported on its own.
-- CHANGELOG (behaviour changes, **breaks scripts**): `session_quality` and `log_quality` refuse events that hold more than one `session_start`, such as two logs joined together, and report a passage left open by the next onset as incomplete.
+- `session_quality` reported events that hold several `session_start` events under the last session's identifier, status and plan. It now raises `ValueError` at a second `session_start` when either session has an identifier or the two sessions have different participants. A session that crashed and its restart write separate logs, so each is reported on its own. A log written by readsync 0.1.0, which appended every session of a participant to one log without a session identifier, is still reported whole.
+- If the documentation tells users how to report the sessions of a 0.1.0 log one by one, it should split the events after each `session_end`, not at each `session_start`, because 0.1.0 logged each session's calibration before its `session_start`.
+- CHANGELOG (behaviour changes, **breaks scripts**): `session_quality` and `log_quality` refuse events from two sessions when either has an identifier or their participants differ, such as two logs joined together. A 0.1.0 log of one participant is reported with all its sessions together. A passage left open by the next onset is reported as incomplete.
 
 ## Renamed unreleased fields (core 9, commit 321b936)
 
