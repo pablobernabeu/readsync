@@ -727,6 +727,8 @@ def test_recipe_refuses_an_eye_or_spaces_that_it_cannot_use(
         ("TRIALID|TRIAL_RESULT", "holds no TRIALID message, so it has no trials"),
         ("passage_onset", "only through EyeLinkMarkerSink"),
         ("^[SE]FIX", "holds no fixation made while a passage was shown"),
+        # edf2asc's -e option keeps the events and messages without the samples.
+        (r"^\d", "have no samples of that eye to place them"),
     ],
     ids=[
         "trial not closed",
@@ -735,9 +737,10 @@ def test_recipe_refuses_an_eye_or_spaces_that_it_cannot_use(
         "no trials",
         "no passage markers",
         "no fixations",
+        "no samples",
     ],
 )
-def test_recipe_refuses_a_recording_whose_trials_it_cannot_find(
+def test_recipe_refuses_a_recording_that_it_cannot_measure(
     recipe: ModuleType, files: dict[str, Path], tmp_path: Path, dropped: str, error: str
 ) -> None:
     lines = files["monocular"].read_text(encoding="utf-8").splitlines(keepends=True)
@@ -745,6 +748,20 @@ def test_recipe_refuses_a_recording_whose_trials_it_cannot_find(
     edited.write_text("".join(line for line in lines if not re.search(dropped, line)), "utf-8")
     with pytest.raises(ValueError, match=re.escape(error)):
         recipe.reading_measures(edited, files["csv"])
+
+
+def test_recipe_refuses_an_eye_that_a_trial_did_not_record(
+    recipe: ModuleType, files: dict[str, Path], tmp_path: Path
+) -> None:
+    lines = files["binocular"].read_text(encoding="utf-8").splitlines(keepends=True)
+    third = max(i for i, line in enumerate(lines) if " TRIALID " in line)
+    # Only the right eye's fixations remain in trial 3, as when the left eye is lost or the eyes
+    # recorded change at its drift check.
+    kept = lines[:third] + [line for line in lines[third:] if not re.match("[SE]FIX L", line)]
+    edited = tmp_path / "edited.asc"
+    edited.write_text("".join(kept), encoding="utf-8")
+    with pytest.raises(ValueError, match="trial 3 holds no fixation of the left eye"):
+        recipe.reading_measures(edited, files["csv"], "left")
 
 
 def _second_box_wider(rows: list[dict[str, str]]) -> None:

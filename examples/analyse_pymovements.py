@@ -122,8 +122,10 @@ def reading_measures(
         ``eye``, an ``eye`` that was not recorded, trial messages that do not
         pair up, a recording without ``passage_onset`` messages (from a
         session run without ``EyeLinkMarkerSink``) or without fixations while
-        its passages were shown, a CSV that lacks readsync's columns or a
-        passage, or one that gives a word two different boxes.
+        its passages were shown, a trial without fixations of ``eye``,
+        fixations without samples of ``eye`` to place them (as in a file that
+        edf2asc converted without samples), a CSV that lacks readsync's
+        columns or a passage, or one that gives a word two different boxes.
     """
     if eye is not None and eye not in EYES:
         raise ValueError(f"eye must be 'left', 'right' or None, got {eye!r}")
@@ -137,6 +139,15 @@ def reading_measures(
     trials = _trials(gaze.messages)
     fixations = _in_trials(gaze.events.frame.filter(pl.col("name") == _FIXATION), trials)
     eye = _eye(fixations, eye)
+    lacking = sorted(
+        set(fixations["trial"].to_list())
+        - set(fixations.filter(pl.col("eye") == eye)["trial"].to_list())
+    )
+    if lacking:
+        raise ValueError(
+            f"trial {lacking[0]} holds no fixation of the {eye} eye, only of the other, so the "
+            f"{eye} eye's measures would count all its words as never fixated"
+        )
 
     # pymovements 0.28 places an event at the mean of the first two components
     # of a sample column, which in a binocular recording are the left eye's. It
@@ -149,6 +160,16 @@ def reading_measures(
     )
     gaze.events.frame = fixations.filter(pl.col("eye") == eye)
     gaze.compute_event_properties(("location", {"position_column": "eye_pixel"}), name=_FIXATION)
+    # pymovements counts a fixation without a position as never made.
+    x = pl.col("location").list.get(0)
+    unplaced = gaze.events.frame.filter(x.is_null() | x.is_nan())
+    if unplaced.height:
+        raise ValueError(
+            f"{unplaced.height} of the {eye} eye's {gaze.events.frame.height} fixations, the "
+            f"first at {unplaced['onset'].min():.0f} ms, have no samples of that eye to place "
+            "them: the data file was converted without samples, which edf2asc keeps by "
+            "default, or the eyes recorded changed during the session"
+        )
 
     table = _interest_areas(interest_areas, trials)
     boxes = pm.stimulus.TextStimulus(
