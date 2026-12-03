@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import math
 import platform
@@ -150,6 +151,12 @@ def test_a_setup_record_may_leave_every_field_unset() -> None:
     )
 
 
+def test_a_setup_record_cannot_be_changed_after_its_checks() -> None:
+    setup = SetupRecord(viewing_distance_m=0.6)
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        setup.viewing_distance_m = 60  # type: ignore[misc]
+
+
 def test_a_screen_size_given_as_a_list_is_kept_as_a_pair() -> None:
     # A list inside the frozen record could be changed after it was checked.
     assert SetupRecord(screen_size_m=[0.53, 0.3]).screen_size_m == (0.53, 0.3)
@@ -168,6 +175,7 @@ def test_a_screen_size_given_as_a_list_is_kept_as_a_pair() -> None:
         {"screen_size_m": (53.0, 30.0)},
         {"screen_size_m": (0.53, 0.0)},
         {"screen_size_m": (0.53,)},
+        {"screen_size_m": (0.53, 0.3, 0.1)},
         {"screen_size_m": 0.53},
         {"head_support": "x" * 61},
         {"head_support": 1},
