@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import os
 import socket
 from collections.abc import Callable
 from pathlib import Path
@@ -715,3 +716,26 @@ def test_each_event_csv_column_holds_one_kind_of_value(tmp_path: Path) -> None:
         "drift_status": {"drift_check"},
         "exception": {"session_end"},
     }
+
+
+def test_the_log_is_synced_to_disk_after_every_passage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    log = EventLog(tmp_path / "s.log", key=new_data_key())
+    synced_at: list[int] = []  # the number of records written at each fsync
+    real_fsync = os.fsync
+
+    def fsync(fd: int) -> None:
+        synced_at.append(len(log))
+        real_fsync(fd)
+
+    monkeypatch.setattr(os, "fsync", fsync)
+    ReadingSession(
+        participant="p",
+        tracker=NullTracker(),
+        presenter=HeadlessPresenter(seconds_per_passage=0.1),
+        log=log,
+    ).run([Passage(id="p1", text="a"), Passage(id="p2", text="b")])
+    types = [e["type"] for e in log.events()]
+    offsets = [i + 1 for i, kind in enumerate(types) if kind == "passage_offset"]
+    assert synced_at == [*offsets, len(types)]  # after each passage, then at the end
