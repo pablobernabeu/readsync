@@ -478,6 +478,19 @@ def test_session_start_names_the_session_and_its_plan(tmp_path: Path) -> None:
     assert result.log_head == log.head
 
 
+def test_a_headless_session_records_its_presenter_settings(tmp_path: Path) -> None:
+    log = EventLog(tmp_path / "s.log", key=new_data_key())
+    session = ReadingSession(
+        participant="p",
+        tracker=NullTracker(),
+        presenter=HeadlessPresenter(seconds_per_passage=0.1, rate_hz=30),
+        log=log,
+    )
+    session.run([Passage(id="p1", text="a")])
+    start = log.events()[0]
+    assert start["presenter"] == {"presenter": "headless", "rate_hz": 30}
+
+
 def test_a_log_that_already_holds_a_session_is_refused(tmp_path: Path) -> None:
     log = EventLog(tmp_path / "s.log", key=new_data_key())
     log.append({"type": "note"})

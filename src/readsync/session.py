@@ -188,6 +188,10 @@ class HeadlessPresenter:
         response = self.scripted_responses.get(question.id, True)
         return QuestionResponse(onset=onset, response_time=self._clock, response=response)
 
+    def describe(self) -> dict[str, object]:
+        """The settings the session records with its start."""
+        return {"presenter": "headless", "rate_hz": self.rate_hz}
+
     def close(self) -> None:
         return None
 
