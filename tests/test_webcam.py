@@ -223,12 +223,18 @@ class PreparedEstimator(ScriptedEstimator):
             raise self.error
 
 
-def test_connect_raises_when_the_camera_gives_no_frame() -> None:
+def test_connect_says_what_to_check_when_the_camera_gives_no_frame() -> None:
     tracker = WebcamTracker(
         estimator=ScriptedEstimator(None), camera=SilentCamera(), frame_timeout=0.05
     )
-    with pytest.raises(RuntimeError, match="no frame within 0.05 s"):
+    with pytest.raises(RuntimeError, match="no frame within 0.05 s") as raised:
         tracker.connect()
+    # A session run with frame_timeout=None completes with no gaze, so the
+    # message names the causes to check and does not offer that way round them.
+    message = str(raised.value)
+    assert "connected" in message
+    assert "permission" in message
+    assert "frame_timeout" not in message
 
 
 def test_connect_waits_for_a_camera_that_is_warming_up() -> None:

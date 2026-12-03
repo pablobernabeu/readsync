@@ -235,8 +235,8 @@ class WebcamTracker:
             if time.monotonic() >= deadline:
                 raise RuntimeError(
                     f"the camera gave no frame within {self.frame_timeout:g} s. Check "
-                    "that it is connected and not in use by another program, or pass "
-                    "frame_timeout=None to run without a camera."
+                    "that it is connected, that no other program is using it and that "
+                    "this program has permission to use it."
                 )
             time.sleep(0.01)
 
