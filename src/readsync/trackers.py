@@ -627,9 +627,9 @@ class EyeLinkTracker:
         pylink's own sample fields were kept. ``host_version`` is the version
         string that the Host PC reported on connecting, and ``None`` in dummy
         mode. ``pylink`` is the version of pylink in use, or ``None`` when
-        pylink gives none. ``local_edf`` is the path the data file is fetched
-        to, relative to the working directory unless ``receive_to`` gave an
-        absolute path.
+        pylink gives none. ``local_edf`` is the name of the local copy of the
+        data file, without its folder. The event CSV repeats this record
+        unencrypted, and a folder can name the computer's user.
         """
         pylink_version = getattr(self._pylink, "__version__", None)
         return {
@@ -643,7 +643,7 @@ class EyeLinkTracker:
             "calibration": self.calibration,
             "eye": self.eye,
             "edf": self.edf_name,
-            "local_edf": str(self._local_edf()),
+            "local_edf": self._local_edf().name,
             "file_sample_data": self.file_sample_data,
             "link_sample_data": _LINK_SAMPLE_DATA,
             "file_event_filter": _FILE_EVENT_FILTER,

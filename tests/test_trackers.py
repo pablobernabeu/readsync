@@ -322,7 +322,7 @@ def test_connect_names_the_software_in_the_data_file_and_reads_the_host_version(
         "calibration": "HV9",
         "eye": None,
         "edf": "s01.edf",
-        "local_edf": str(tmp_path / "s01.edf"),
+        "local_edf": "s01.edf",
         "file_sample_data": None,
         "link_sample_data": "LEFT,RIGHT,GAZE,STATUS",
         "file_event_filter": "LEFT,RIGHT,FIXATION,SACCADE,BLINK,MESSAGE,BUTTON,INPUT",
@@ -330,6 +330,14 @@ def test_connect_names_the_software_in_the_data_file_and_reads_the_host_version(
     }
     tracker.describe()
     assert link.version_reads == 1  # read once, while configuring
+
+
+def test_describe_records_the_data_files_name_without_its_folder(tmp_path: Path) -> None:
+    tracker = EyeLinkTracker(receive_to=str(tmp_path / "data" / "s01.edf"))
+    assert tracker.describe()["local_edf"] == "s01.edf"
+    # Without receive_to, the data file is fetched to edf_name in the working
+    # directory.
+    assert EyeLinkTracker(edf_name="s02").describe()["local_edf"] == "s02.edf"
 
 
 def test_describe_records_no_host_version_in_dummy_mode(
