@@ -41,6 +41,8 @@ from .security import (
     encrypt,
     new_data_key,
     pseudonymise,
+    read_key_file,
+    write_key_file,
 )
 from .session import (
     HeadlessPresenter,
@@ -81,6 +83,8 @@ __all__ = [
     # security
     "pseudonymise",
     "new_data_key",
+    "write_key_file",
+    "read_key_file",
     "encrypt",
     "decrypt",
     "DecryptionError",

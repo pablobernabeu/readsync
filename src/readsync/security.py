@@ -7,19 +7,26 @@ linked while the identifier cannot be recovered without the key. ``encrypt`` and
 ``decrypt`` wrap Fernet, which uses AES-128 in CBC mode authenticated with
 HMAC-SHA256, so an altered record is detected when it is read. ``NetworkGuard``
 blocks outbound connections from Python code while a session runs. SECURITY.md
-sets out what each control covers and where it stops.
+sets out what each control covers and where it stops. ``write_key_file`` and
+``read_key_file`` keep a key in a file of its own, which only its owner can read
+on systems with POSIX permissions, such as Linux and macOS.
 """
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import hmac
 import ipaddress
+import os
 import socket
+import stat
 import threading
 import unicodedata
+import warnings
 import weakref
 from contextlib import AbstractContextManager
+from pathlib import Path
 from types import FunctionType, TracebackType
 from typing import Any
 
@@ -28,6 +35,8 @@ from cryptography.fernet import Fernet, InvalidToken
 __all__ = [
     "pseudonymise",
     "new_data_key",
+    "write_key_file",
+    "read_key_file",
     "encrypt",
     "decrypt",
     "DecryptionError",
@@ -76,6 +85,104 @@ def new_data_key() -> bytes:
     them outside the data directory.
     """
     return Fernet.generate_key()
+
+
+def write_key_file(path: str | Path) -> Path:
+    """Write a new key from :func:`new_data_key` to a new file and return its path.
+
+    Replacing a key, or losing it, would leave the logs encrypted under it
+    unreadable. The file is therefore created only if nothing exists at
+    ``path``, not even a link, and the operating system is asked to commit the
+    key to the disk before the function returns. On systems with POSIX
+    permissions, such as Linux and macOS, only the file's owner can read and
+    write it. Windows has no such permissions, and the file takes those of its
+    folder, so keep it in a folder that only its owner can open. The key is
+    followed by a newline, which :func:`read_key_file` removes.
+
+    Parameters
+    ----------
+    path:
+        The key file to create. Its folder must already exist.
+
+    Raises
+    ------
+    FileExistsError
+        If anything exists at ``path``.
+    FileNotFoundError
+        If the folder of ``path`` does not exist.
+    OSError
+        If the key cannot be written or committed to the disk, for example on a
+        full disk. The file is then removed.
+    """
+    out = Path(path)
+    # O_EXCL makes creation and the check for an existing file one step, and
+    # it refuses a link, so a link planted at the path cannot redirect the key.
+    # Without O_BINARY, Windows would write the newline as two characters.
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+    fd = os.open(out, flags, 0o600)
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(new_data_key() + b"\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+    except BaseException:
+        # A key that may not have reached the disk must not stay where
+        # read_key_file would take it for a good one.
+        with contextlib.suppress(OSError):
+            out.unlink()
+        raise
+    return out
+
+
+def read_key_file(path: str | Path) -> bytes:
+    """Return the key held in a key file, such as one from :func:`write_key_file`.
+
+    Whitespace around the key, such as the newline at the end of the file, is
+    removed. On systems with POSIX permissions, a ``UserWarning`` is given when
+    the file's permissions let users other than its owner read or change it,
+    since anyone who can read a key can use it. Windows has no such
+    permissions, so there they are not checked.
+
+    Parameters
+    ----------
+    path:
+        The key file.
+
+    Raises
+    ------
+    ValueError
+        If the file does not hold a key that Fernet accepts. The message names
+        the file and shows nothing of what it holds.
+    """
+    with open(path, "rb") as fh:
+        # The permissions are read from the open file, so they are those of
+        # the file whose key is returned.
+        mode = os.fstat(fh.fileno()).st_mode
+        data = fh.read()
+    key = _key_from(data, str(path))
+    if os.name == "posix" and mode & 0o066:
+        warnings.warn(
+            f"{path} can be read or changed by users other than its owner "
+            f"({stat.filemode(mode)}). Restrict it to its owner, for example with "
+            "chmod 600.",
+            stacklevel=2,
+        )
+    return key
+
+
+def _key_from(data: bytes, source: str) -> bytes:
+    """Return the key in ``data``, read from ``source``, without the whitespace
+    around it, or raise ``ValueError`` naming ``source``."""
+    key = data.strip()
+    try:
+        _check_data_key(key)
+    except ValueError:
+        # The message of _check_data_key suggests removing a final newline,
+        # which has been done here, so it is not chained.
+        raise ValueError(
+            f"{source} does not hold a key from readsync keygen or new_data_key()"
+        ) from None
+    return key
 
 
 def _check_data_key(key: bytes) -> None:
