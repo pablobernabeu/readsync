@@ -9,8 +9,8 @@ pylink, following SR Research's documented call sequence. A whole session runs
 in pylink's dummy mode, in which the backend skips calibration and the drift
 check, as SR Research's examples do. Calibration, the drift check and recording
 still have to be validated with a tracker. pylink is imported only when the
-tracker connects, so importing this module never requires it. Other backends, such as
-the webcam tracker in ``readsync.webcam``, implement the same protocol.
+tracker connects, so importing this module never requires it. Other backends,
+such as the webcam tracker in ``readsync.webcam``, implement the same protocol.
 """
 
 from __future__ import annotations
@@ -301,8 +301,8 @@ class EyeLinkTracker:
         The Host PC address. The SR Research default is ``100.1.1.1``.
     sample_rate:
         Samples per second requested from the tracker, for example 1000.
-        :meth:`connect` raises ``RuntimeError`` when the tracker returns an
-        error for this or any other setting.
+        :meth:`connect` raises ``RuntimeError`` when the tracker does not
+        report success for this or any other setting.
     calibration:
         The calibration layout, for example ``HV9`` for nine points or ``HV5``.
     screen_size:
@@ -420,7 +420,7 @@ class EyeLinkTracker:
         Raises ``FileExistsError`` when an earlier session's local data file or
         interest-area sets already use this session's names, before the Host PC
         is reached. Raises ``RuntimeError`` when the tracker cannot open the
-        data file or returns an error for a setting.
+        data file or does not report success for a setting.
         """
         try:
             import pylink
@@ -491,7 +491,7 @@ class EyeLinkTracker:
         self._command(f"link_sample_data = {_LINK_SAMPLE_DATA}")
 
     def _command(self, command: str) -> None:
-        """Send a configuration command, or raise ``RuntimeError`` if it is refused."""
+        """Send a configuration command, or raise ``RuntimeError`` unless its result is 0."""
         result = self._link.sendCommand(command)
         # sendCommand() returns the command's result. pylink documents 0,
         # OK_RESULT, as the result of a command that succeeded, under
@@ -499,7 +499,10 @@ class EyeLinkTracker:
         # have taken effect. Which result a tracker gives for a setting it
         # refuses has not been checked.
         if result != 0:
-            raise RuntimeError(f"the EyeLink refused {command!r} (result {result})")
+            raise RuntimeError(
+                f"the EyeLink returned {result} for {command!r}, not 0 for success, so the "
+                "setting may not have taken effect"
+            )
 
     def calibrate(self) -> None:
         if self._link is None:

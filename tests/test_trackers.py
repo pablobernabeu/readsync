@@ -395,7 +395,7 @@ def test_connect_raises_when_the_tracker_refuses_a_setting(
     link = _Link()
     link.command_results["sample_rate 2000"] = 1
     tracker = EyeLinkTracker(sample_rate=2000, receive_to=str(tmp_path / "s.edf"))
-    with pytest.raises(RuntimeError, match="refused 'sample_rate 2000'"):
+    with pytest.raises(RuntimeError, match="returned 1 for 'sample_rate 2000', not 0"):
         _connect(monkeypatch, tracker, link)
 
 
@@ -455,8 +455,8 @@ def test_close_leaves_a_data_file_that_holds_only_its_configuration(
     link = _Link()
     tracker = EyeLinkTracker(edf_name="s01", receive_to=str(tmp_path / "s01.edf"))
     if failure == "refused setting":
-        link.command_results["sample_rate 1000"] = -3
-        with pytest.raises(RuntimeError, match="refused 'sample_rate 1000'"):
+        link.command_results["sample_rate 1000"] = 1000  # pylink's NO_REPLY
+        with pytest.raises(RuntimeError, match="returned 1000 for 'sample_rate 1000'"):
             _connect(monkeypatch, tracker, link)
     else:
         pylink = _connect(monkeypatch, tracker, link)
