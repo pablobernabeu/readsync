@@ -922,6 +922,7 @@ def test_session_aborted_is_a_runtime_error_exported_by_the_package() -> None:
     from readsync.session import SessionAborted
 
     assert readsync.SessionAborted is SessionAborted
+    assert "SessionAborted" in readsync.__all__
     assert issubclass(SessionAborted, RuntimeError)
 
 
