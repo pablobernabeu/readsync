@@ -32,11 +32,13 @@ import string
 import sys
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "src"))
 
-from readsync.text import tokenise  # noqa: E402
+from readsync.stimuli import StimulusItem, StimulusSet  # noqa: E402
+from readsync.text import Passage, tokenise  # noqa: E402
 
 LANG = "en"
 
@@ -214,10 +216,13 @@ PAIRS = [
      "lo": "They walked past the old priory on their way home."},
 ]
 
-# Matched frame pairs for the word-length manipulation. Each frame is identical
-# except for the target word, which is short in one and long in the other while
-# their frequencies stay close, within each pair and on average, so word length is
-# the property deliberately varied.
+# Matched frame pairs for the word-length manipulation. The two members of each
+# pair are the same sentence with a different target word, short in one and long
+# in the other, so word length is the property deliberately varied. The targets'
+# frequencies stay close within each pair, and the two conditions have similar
+# mean frequencies across pairs. Presentation lists alternate the conditions over
+# the pairs in this order, and each participant reads one list, so the pairs are
+# ordered to keep the conditions' mean frequencies close within each list too.
 LENGTH_PAIRS = [
     {"pair": "L01",
      "short": "He wanted a good job after leaving the school.",
@@ -228,36 +233,36 @@ LENGTH_PAIRS = [
     {"pair": "L03",
      "short": "She left the box beside the heavy front door.",
      "long": "She left the package beside the heavy front door."},
-    {"pair": "L04",
-     "short": "The police stopped the van near the stone bridge.",
-     "long": "The police stopped the vehicle near the stone bridge."},
-    {"pair": "L05",
-     "short": "They decided to fix the roof early last spring.",
-     "long": "They decided to repair the roof early last spring."},
     {"pair": "L06",
      "short": "She phoned her dad before the long drive home.",
      "long": "She phoned her father before the long drive home."},
-    {"pair": "L07",
-     "short": "They booked a long trip to the rocky coast.",
-     "long": "They booked a long journey to the rocky coast."},
-    {"pair": "L08",
-     "short": "The family left the pet with a neighbour on Monday.",
-     "long": "The family left the animal with a neighbour on Monday."},
+    {"pair": "L04",
+     "short": "The police stopped the van near the stone bridge.",
+     "long": "The police stopped the vehicle near the stone bridge."},
     {"pair": "L09",
      "short": "They measured the gap between the two old posts.",
      "long": "They measured the distance between the two old posts."},
+    {"pair": "L05",
+     "short": "They decided to fix the roof early last spring.",
+     "long": "They decided to repair the roof early last spring."},
     {"pair": "L10",
      "short": "He carried the tool across the busy yard.",
      "long": "He carried the equipment across the busy yard."},
+    {"pair": "L07",
+     "short": "They booked a long trip to the rocky coast.",
+     "long": "They booked a long journey to the rocky coast."},
     {"pair": "L11",
      "short": "She spoke to the boss about the new rules.",
      "long": "She spoke to the manager about the new rules."},
-    {"pair": "L12",
-     "short": "He opened a small bar near the train station.",
-     "long": "He opened a small restaurant near the train station."},
+    {"pair": "L08",
+     "short": "The family left the pet with a neighbour on Monday.",
+     "long": "The family left the animal with a neighbour on Monday."},
     {"pair": "L13",
      "short": "She asked for help with the heavy wooden crates.",
      "long": "She asked for support with the heavy wooden crates."},
+    {"pair": "L12",
+     "short": "He opened a small bar near the train station.",
+     "long": "He opened a small restaurant near the train station."},
     {"pair": "L14",
      "short": "They had a long chat about the summer holidays.",
      "long": "They had a long conversation about the summer holidays."},
@@ -452,8 +457,36 @@ def build_controlled() -> dict[str, object]:
     }
 
 
+def list_means(items: list[dict[str, Any]]) -> list[dict[str, float]]:
+    """The mean target Zipf value of each condition in each presentation list.
+
+    The lists come from StimulusSet.presentation_list, as a session builds
+    them. A list that lacks a condition, as each list does when only one pair
+    is kept, is left out.
+    """
+    stim = StimulusSet(
+        name="", language=LANG, license="", source="", citation=[], design="",
+        items=[
+            StimulusItem(
+                passage=Passage(id=item["id"], text=item["text"]),
+                condition=item["condition"],
+                properties={"pair": item["pair"], "zipf": item["target"]["zipf"]},
+            )
+            for item in items
+        ],
+    )
+    means: list[dict[str, float]] = []
+    for n in range(2):
+        zipfs: dict[str, list[float]] = {}
+        for item in stim.presentation_list(n, seed=0):
+            zipfs.setdefault(str(item.condition), []).append(item.properties["zipf"])
+        if len(zipfs) == 2:
+            means.append({c: sum(v) / len(v) for c, v in zipfs.items()})
+    return means
+
+
 def build_length() -> dict[str, object]:
-    items: list[dict[str, object]] = []
+    items: list[dict[str, Any]] = []
     for pair in LENGTH_PAIRS:
         idx = differing_index(pair["short"], pair["long"])
         short_word = tokenise(pair["short"])[idx].text
@@ -499,6 +532,19 @@ def build_length() -> dict[str, object]:
             " Across pairs, the short and long targets have mean Zipf values of "
             f"{mean_short:.2f} and {mean_long:.2f}."
         )
+        # A participant reads one list, so the means must also match within each list.
+        in_lists = list_means(items)
+        for n, mean in enumerate(in_lists):
+            print(f"  list {n} mean Zipf: short {mean['short']:.2f}, long {mean['long']:.2f}")
+            if round(abs(mean["short"] - mean["long"]), 2) > MAX_MEAN_ZIPF_GAP:
+                print(f"  warning: the condition means of list {n} differ by more than "
+                      f"{MAX_MEAN_ZIPF_GAP}")
+        if len(in_lists) == 2:
+            means += (
+                f" In presentation list 0, their means are {in_lists[0]['short']:.2f} and "
+                f"{in_lists[0]['long']:.2f}, and in list 1, {in_lists[1]['short']:.2f} and "
+                f"{in_lists[1]['long']:.2f}."
+            )
     print(f"  kept {len(items) // 2} pairs ({len(items)} items)")
     return {
         "name": "Controlled word-length reading set (English)",

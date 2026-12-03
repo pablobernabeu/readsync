@@ -116,6 +116,17 @@ def test_length_set_is_a_clean_length_manipulation() -> None:
     assert abs(sum(gaps) / len(gaps)) <= 0.1
 
 
+def test_each_list_of_the_length_set_is_matched_on_mean_frequency() -> None:
+    # A participant reads one list, so the match must hold within each list.
+    stim = load_stimulus_set(_LENGTH)
+    for n in (0, 1):
+        zipfs: dict[str, list[float]] = {}
+        for item in stim.presentation_list(n, seed=0):
+            zipfs.setdefault(str(item.condition), []).append(item.properties["zipf"])
+        means = {c: sum(v) / len(v) for c, v in zipfs.items()}
+        assert abs(means["short"] - means["long"]) <= 0.1
+
+
 def test_naturalistic_set_has_per_word_frequencies_and_questions() -> None:
     stim = load_stimulus_set(_NATURAL)
     assert len(stim.items) == 6
@@ -192,6 +203,23 @@ def test_the_length_build_reports_and_records_the_condition_means(
     out = capsys.readouterr().out
     assert "mean Zipf: short 4.70, long 4.70" in out
     assert "warning" not in out
+
+
+def test_the_length_build_reports_and_records_the_means_of_each_list(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # The set means match, but list 0 shows the frequent long target and the rare
+    # short one, and list 1 the other two.
+    zipfs = {"cat": 5.0, "elephant": 5.0, "dog": 4.0, "crocodile": 4.0}
+    targets = [("cat", "elephant"), ("dog", "crocodile")]
+    design = _length_build(zipfs, targets).build_length()["design"]
+    out = capsys.readouterr().out
+    assert "warning: the condition means differ" not in out
+    assert "list 0 mean Zipf: short 4.00, long 5.00" in out
+    assert "warning: the condition means of list 0 differ by more than 0.1" in out
+    assert "list 1 mean Zipf: short 5.00, long 4.00" in out
+    assert "warning: the condition means of list 1 differ by more than 0.1" in out
+    assert "In presentation list 0, their means are 4.00 and 5.00, and in list 1, 5.00" in design
 
 
 def test_inflections_cover_regular_and_listed_irregular_forms() -> None:
