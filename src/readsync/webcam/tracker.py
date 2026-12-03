@@ -544,8 +544,11 @@ class MediaPipeIrisEstimator:
     landmark coordinates normalised by the frame's width and height, so the same
     threshold corresponds to different eye closures on cameras with different
     aspect ratios. The vertical iris feature is divided by the lid gap, so a
-    partly closed eye that stays above the threshold shifts the estimate
-    downwards. :class:`WebcamTracker` marks low-confidence samples invalid, so
+    partly closed eye that stays above the threshold pushes the feature away
+    from zero: the estimate moves up if the iris sits above the line between the
+    eye corners and down if it sits below. The landmark model may also place the
+    iris centre lower as the lid covers it, so the net shift has not been
+    measured. :class:`WebcamTracker` marks low-confidence samples invalid, so
     the session holds the current word and region through them.
 
     FaceLandmarker needs a model file. Download it once from

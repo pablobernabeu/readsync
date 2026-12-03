@@ -464,6 +464,18 @@ def test_eye_feature_is_unchanged_when_eye_and_head_roll_together() -> None:
     assert tilted[1] == pytest.approx(upright[1], abs=1e-9)
 
 
+def test_a_smaller_lid_gap_pushes_the_vertical_feature_away_from_zero() -> None:
+    from readsync.webcam.tracker import MediaPipeIrisEstimator
+
+    spec = MediaPipeIrisEstimator._RIGHT_EYE
+    for iris_y, expected in ((0.48, -0.25), (0.52, 0.25)):  # above, then below, the corners
+        landmarks = _eye_landmarks((0.46, iris_y))
+        assert MediaPipeIrisEstimator._eye_feature(landmarks, spec)[1] == pytest.approx(expected)
+        landmarks[spec[3]] = _Landmark(0.45, 0.47)  # lid gap 0.08 -> 0.07
+        narrowed = MediaPipeIrisEstimator._eye_feature(landmarks, spec)[1]
+        assert narrowed == pytest.approx(expected / 0.875)
+
+
 def test_eye_openness_falls_when_the_lid_gap_shrinks() -> None:
     from readsync.webcam.tracker import MediaPipeIrisEstimator
 
