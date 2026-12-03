@@ -16,7 +16,7 @@ from readsync.security import OfflineViolation, new_data_key
 from readsync.session import HeadlessPresenter, ReadingSession
 from readsync.stimuli import Question, StimulusItem
 from readsync.storage import EventLog
-from readsync.text import FixedWidthLayout, Passage, Region
+from readsync.text import FixedWidthLayout, InterestArea, Passage, Region
 from readsync.trackers import GazeSample, NullTracker
 
 
@@ -489,6 +489,56 @@ def test_a_headless_session_records_its_presenter_settings(tmp_path: Path) -> No
     session.run([Passage(id="p1", text="a")])
     start = log.events()[0]
     assert start["presenter"] == {"presenter": "headless", "rate_hz": 30}
+
+
+def test_each_passage_offset_records_the_frames_shown(tmp_path: Path) -> None:
+    log = EventLog(tmp_path / "s.log", key=new_data_key())
+    session = ReadingSession(
+        participant="p",
+        tracker=NullTracker(),
+        presenter=HeadlessPresenter(seconds_per_passage=0.5, rate_hz=30),
+        log=log,
+    )
+    session.run([Passage(id="p1", text="a"), Passage(id="p2", text="b")])
+    events = log.events()
+    offsets = [e for e in events if e["type"] == "passage_offset"]
+    assert [(e["passage"], e["frames"]) for e in offsets] == [("p1", 15), ("p2", 15)]
+    # The NullTracker answers every poll, and the session polls once a frame.
+    assert sum(e["type"] == "gaze" for e in events) == 30
+    assert all("dropped_frames" not in e for e in offsets)
+
+
+def test_a_passage_offset_records_the_frames_the_presenter_dropped(tmp_path: Path) -> None:
+    class _Dropping(HeadlessPresenter):
+        """Reports two dropped frames in the first passage and cannot tell in the second."""
+
+        def __init__(self) -> None:
+            super().__init__(seconds_per_passage=0.1)
+            self.calls: list[str] = []
+            self.reports: list[int | None] = [2, None]
+
+        def start_passage(self, passage: Passage, areas: list[InterestArea]) -> None:
+            super().start_passage(passage, areas)
+            self.calls.append("start")
+
+        def dropped_frames(self) -> int | None:
+            self.calls.append("dropped")
+            return self.reports.pop(0)
+
+        def end_passage(self) -> None:
+            self.calls.append("end")
+
+    log = EventLog(tmp_path / "s.log", key=new_data_key())
+    presenter = _Dropping()
+    session = ReadingSession(
+        participant="p", tracker=NullTracker(), presenter=presenter, log=log
+    )
+    session.run([Passage(id="p1", text="a"), Passage(id="p2", text="b")])
+    offsets = [e for e in log.events() if e["type"] == "passage_offset"]
+    assert offsets[0]["dropped_frames"] == 2
+    assert "dropped_frames" not in offsets[1]
+    # The count covers the passage's frames, read before the display is cleared.
+    assert presenter.calls == ["start", "dropped", "end"] * 2
 
 
 def test_a_log_that_already_holds_a_session_is_refused(tmp_path: Path) -> None:

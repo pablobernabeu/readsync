@@ -16,7 +16,10 @@ without PsychoPy.
 
 Events are stamped with ``t`` on the presenter's session clock, so one log has a
 single time base. Gaze events also carry the sample's time on the tracker's own
-clock as ``tracker_t``, for cross-checking against the tracker's data file.
+clock as ``tracker_t``, for cross-checking against the tracker's data file. The
+session polls the tracker once per frame. Each ``passage_offset`` gives the
+number of frames in the passage as ``frames`` and, where the presenter reports
+them, the frames it dropped as ``dropped_frames``.
 
 Each passage is one tracker trial. Recording starts at the passage and stops at
 its end, and the drift check runs before recording starts, while the tracker is
@@ -95,10 +98,12 @@ class Presenter(Protocol):
     returns a :class:`QuestionResponse`. ``show_prompt(text)`` displays a
     question before its passage, for the information-seeking regime, and
     returns the time at which the reader moved on. ``describe()`` returns the
-    settings recorded with ``session_start``. ``size`` is the window's
-    ``(width, height)`` in pixels. Without it, the session can check neither
-    that each passage fits the window nor that the tracker's ``screen_size``
-    matches it.
+    settings recorded with ``session_start``. ``dropped_frames()`` returns the
+    number of frames dropped since ``start_passage``, or ``None`` when the
+    presenter cannot tell, and is recorded with the passage's offset. ``size``
+    is the window's ``(width, height)`` in pixels. Without it, the session can
+    check neither that each passage fits the window nor that the tracker's
+    ``screen_size`` matches it.
 
     ``tick``, ``ask`` and ``show_prompt`` may raise :class:`SessionAborted`
     when the experimenter stops the session.
@@ -284,9 +289,11 @@ class ReadingSession:
         # a target word inside a sentence-level region, each get their events.
         active: list[Region] = []
         onset_logged = False
+        frames = 0
         try:
             while True:
                 t, finished = self.presenter.tick()
+                frames += 1
                 if not onset_logged:
                     self._emit(
                         Marker("passage_onset", t, {"passage": passage.id}),
@@ -336,10 +343,14 @@ class ReadingSession:
                         self._region_event(
                             "region_exit", t, passage.id, region, reason="passage_end"
                         )
-                    self._emit(
-                        Marker("passage_offset", t, {"passage": passage.id}),
-                        {"type": "passage_offset", "t": t, "passage": passage.id},
-                    )
+                    offset: dict[str, object] = {
+                        "type": "passage_offset", "t": t, "passage": passage.id, "frames": frames
+                    }
+                    dropped_frames = getattr(self.presenter, "dropped_frames", None)
+                    dropped = dropped_frames() if dropped_frames is not None else None
+                    if dropped is not None:
+                        offset["dropped_frames"] = dropped
+                    self._emit(Marker("passage_offset", t, {"passage": passage.id}), offset)
                     break
         finally:
             self.presenter.end_passage()
