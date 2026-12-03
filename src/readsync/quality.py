@@ -39,13 +39,19 @@ class PassageQuality:
     A stale sample does not count as received, so a link that stalls shows in
     the figures that follow. ``observed_rate_hz`` is the number of intervals
     between new samples over the duration, and ``sample_loss`` is the share of
-    the samples expected at ``expected_rate_hz`` that did not arrive as new
-    samples. ``largest_gap`` is the longest stretch without a new sample,
+    the expected samples that did not arrive as new samples. Samples are
+    expected at ``expected_rate_hz`` where it is given, and otherwise one per
+    frame, where the log records the frames. Without either, ``sample_loss``
+    is ``None``. ``largest_gap`` is the longest stretch without a new sample,
     including the stretches from the onset to the first sample and from the
     last new sample to the offset. ``invalid_proportion`` is the share of the
     polled samples marked invalid. ``complete`` is false for a passage whose
     offset never arrived, after a crash or an abort, and its figures then run
-    to the last sample recorded.
+    to the last sample recorded. ``n_frames`` is the number of frames in the
+    passage, on each of which the tracker was polled once, and
+    ``dropped_frames`` is the number of frames the presenter reported dropped.
+    Each is ``None`` where the log does not record it, as in older logs and
+    for a passage whose offset never arrived.
     """
 
     passage: str
@@ -58,6 +64,8 @@ class PassageQuality:
     largest_gap: float
     n_stale: int
     complete: bool = True
+    n_frames: int | None = None
+    dropped_frames: int | None = None
 
 
 @dataclass(frozen=True)
@@ -69,10 +77,12 @@ class QualityReport:
     that left the log cut short. ``n_planned`` is the number of passages the
     session set out to present. ``observed_rate_hz`` is the rate of new samples
     over the recorded passages, and ``sample_loss`` is the share of the samples
-    expected at ``expected_rate_hz`` over those passages that did not arrive as
-    new samples, where a rate was given. Because the session polls once per
-    display frame, this measures the polled stream, while the tracker's data
-    file holds the full-rate record. ``calibration`` and ``drift_errors``
+    expected over those passages that did not arrive as new samples, with the
+    samples expected as in :class:`PassageQuality`. Without
+    ``expected_rate_hz``, it leaves out a passage whose offset never arrived,
+    because that passage's frames are unknown. Because the session polls once
+    per display frame, this measures the polled stream, while the tracker's
+    data file holds the full-rate record. ``calibration`` and ``drift_errors``
     collect the logged tracker checks, and ``n_responses`` and ``n_correct``
     summarise the comprehension record.
     """
@@ -129,6 +139,8 @@ def _passage_quality(
     *,
     offset: float | None,
     expected_rate_hz: float | None,
+    frames: int | None = None,
+    dropped_frames: int | None = None,
 ) -> PassageQuality:
     times = [float(e["t"]) for e in gaze]
     end = offset if offset is not None else (times[-1] if times else onset)
@@ -149,6 +161,8 @@ def _passage_quality(
     loss = None
     if expected_rate_hz is not None:
         loss = max(0.0, 1.0 - len(new) / _expected_samples(duration, expected_rate_hz))
+    elif frames is not None:
+        loss = 1.0 - len(new) / frames
     return PassageQuality(
         passage=passage,
         duration=round(duration, 3),
@@ -162,6 +176,8 @@ def _passage_quality(
         largest_gap=round(max(gaps), 4) if gaps else 0.0,
         n_stale=len(gaze) - len(new),
         complete=offset is not None,
+        n_frames=frames,
+        dropped_frames=dropped_frames,
     )
 
 
@@ -180,16 +196,26 @@ def session_quality(
     arrived, from a crashed or aborted session, is still reported, marked
     incomplete.
 
-    ``expected_rate_hz`` must be a positive rate when given. The session polls
-    the tracker once per display frame, so pass the lower of the display's
-    refresh rate and the rate at which the tracker delivers new samples. For an
-    EyeLink that samples faster than the display refreshes, that is the refresh
-    rate. For a ``WebcamTracker``, it is the lowest of the refresh rate, the
-    tracker's ``max_rate_hz`` and the camera's frame rate. A rate below the one
-    at which any passage received new samples raises ``ValueError``, because
-    that passage's loss would otherwise read as zero. Heavy loss can still hide
-    a rate that is too low, since the new samples then arrive more slowly than
-    the true rate, so measure the rate on the display used.
+    The samples expected in a passage come from ``expected_rate_hz`` when it
+    is given, and otherwise from the frames recorded with the passage's
+    offset, one sample per frame, since the session polls the tracker once per
+    frame. The frames suit a tracker that delivers samples at least as fast as
+    the display refreshes, such as an EyeLink. For a slower tracker, such as a
+    ``WebcamTracker`` limited by ``max_rate_hz`` or by its camera, pass
+    ``expected_rate_hz``, or the frames without a new sample count as lost.
+    Logs that do not record the frames need ``expected_rate_hz`` for a loss
+    figure.
+
+    ``expected_rate_hz`` must be a positive rate when given. Pass the lower of
+    the display's refresh rate and the rate at which the tracker delivers new
+    samples. For an EyeLink that samples faster than the display refreshes,
+    that is the refresh rate. For a ``WebcamTracker``, it is the lowest of the
+    refresh rate, the tracker's ``max_rate_hz`` and the camera's frame rate. A
+    rate below the one at which any passage received new samples raises
+    ``ValueError``, because that passage's loss would otherwise read as zero.
+    Heavy loss can still hide a rate that is too low, since the new samples
+    then arrive more slowly than the true rate, so measure the rate on the
+    display used.
     """
     if expected_rate_hz is not None and expected_rate_hz <= 0:
         raise ValueError("expected_rate_hz must be positive when given")
@@ -241,6 +267,8 @@ def session_quality(
         elif kind == "gaze" and current is not None:
             gaze.append(event)
         elif kind == "passage_offset" and current is not None:
+            frames = event.get("frames")
+            dropped = event.get("dropped_frames")
             passages.append(
                 _passage_quality(
                     current,
@@ -248,6 +276,8 @@ def session_quality(
                     gaze,
                     offset=float(event.get("t", onset)),
                     expected_rate_hz=expected_rate_hz,
+                    frames=int(frames) if frames is not None else None,
+                    dropped_frames=int(dropped) if dropped is not None else None,
                 )
             )
             current, gaze = None, []
@@ -272,6 +302,14 @@ def session_quality(
     if expected_rate_hz is not None and passages:
         expected = sum(_expected_samples(p.duration, expected_rate_hz) for p in passages)
         loss = max(0.0, 1.0 - n_new / expected)
+    elif expected_rate_hz is None:
+        # A passage whose offset never arrived has no frame count, so, without
+        # a rate, its expected samples are unknown and it is left out.
+        framed = [
+            (p.n_samples - p.n_stale, p.n_frames) for p in passages if p.n_frames is not None
+        ]
+        if framed:
+            loss = 1.0 - sum(received for received, _ in framed) / sum(n for _, n in framed)
     return QualityReport(
         participant=participant,
         session=session,

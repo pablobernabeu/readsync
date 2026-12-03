@@ -12,7 +12,7 @@ from readsync.security import new_data_key
 from readsync.session import HeadlessPresenter, ReadingSession
 from readsync.storage import EventLog
 from readsync.text import FixedWidthLayout, Passage
-from readsync.trackers import NullTracker
+from readsync.trackers import GazeSample, NullTracker
 
 
 def _recorded_log(tmp_path: Path) -> EventLog:
@@ -288,3 +288,79 @@ def test_events_from_two_sessions_are_refused() -> None:
     with pytest.raises(ValueError, match="more than one session"):
         session_quality(crashed + restart)
     assert session_quality(restart).session == "s2"
+
+
+def test_without_a_rate_the_loss_is_measured_against_the_frames_polled() -> None:
+    # Ten frames, on every other one of which the tracker had a new sample.
+    events = [
+        {"type": "passage_onset", "t": 0.0, "passage": "p1"},
+        *[
+            {"type": "gaze", "t": i / 60, "tracker_t": i / 60, "x": 1.0, "y": 1.0, "valid": True}
+            for i in range(0, 10, 2)
+        ],
+        {"type": "passage_offset", "t": 9 / 60, "passage": "p1", "frames": 10,
+         "dropped_frames": 1},
+    ]
+    report = session_quality(events)
+    passage = report.passages[0]
+    assert (passage.n_frames, passage.dropped_frames) == (10, 1)
+    assert passage.sample_loss == report.sample_loss == 0.5
+    # A rate, where given, decides the samples expected.
+    by_rate = session_quality(events, expected_rate_hz=30)
+    assert by_rate.sample_loss == pytest.approx(1 - 5 / 5.5, abs=1e-4)
+
+
+class _LosingTracker(NullTracker):
+    """Returns no sample on every other poll, as a link that loses half its samples would."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._polls = 0
+
+    def poll(self, t: float) -> GazeSample | None:
+        self._polls += 1
+        return super().poll(t) if self._polls % 2 else None
+
+
+def test_a_recorded_session_reports_its_loss_without_a_rate(tmp_path: Path) -> None:
+    log = EventLog(tmp_path / "s.log", key=new_data_key())
+    session = ReadingSession(
+        participant="p",
+        tracker=_LosingTracker(),
+        presenter=HeadlessPresenter(seconds_per_passage=1.0, rate_hz=120),
+        log=log,
+    )
+    session.run([Passage(id="p1", text="the cat sat")])
+    report = log_quality(log)
+    assert report.passages[0].n_frames == 120
+    assert report.sample_loss == 0.5
+
+
+def test_a_log_without_frame_counts_still_gives_a_report() -> None:
+    # A log written before passage offsets recorded their frames.
+    events = [
+        {"type": "session_start", "participant": "p"},
+        {"type": "passage_onset", "t": 0.0, "passage": "p1"},
+        {"type": "gaze", "t": 0.0, "x": 1.0, "y": 1.0, "valid": True},
+        {"type": "gaze", "t": 1.0, "x": 1.0, "y": 1.0, "valid": True},
+        {"type": "passage_offset", "t": 1.0, "passage": "p1"},
+        {"type": "session_end", "participant": "p", "status": "completed"},
+    ]
+    report = session_quality(events)
+    passage = report.passages[0]
+    assert (passage.n_frames, passage.dropped_frames, passage.sample_loss) == (None, None, None)
+    assert (report.n_samples, report.observed_rate_hz, report.sample_loss) == (2, 1.0, None)
+    assert session_quality(events, expected_rate_hz=1).sample_loss == 0.0
+
+
+def test_without_a_rate_a_passage_cut_short_is_left_out_of_the_session_loss() -> None:
+    events = [
+        {"type": "passage_onset", "t": 0.0, "passage": "p1"},
+        {"type": "gaze", "t": 0.0, "tracker_t": 0.0, "x": 1.0, "y": 1.0, "valid": True},
+        {"type": "passage_offset", "t": 0.05, "passage": "p1", "frames": 4},
+        {"type": "passage_onset", "t": 1.0, "passage": "p2"},
+        {"type": "gaze", "t": 1.0, "tracker_t": 1.0, "x": 1.0, "y": 1.0, "valid": True},
+    ]
+    report = session_quality(events)
+    assert [p.sample_loss for p in report.passages] == [0.75, None]
+    assert report.sample_loss == 0.75
