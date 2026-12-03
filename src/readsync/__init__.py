@@ -9,6 +9,7 @@ ARCHITECTURE.md for the design and SECURITY.md for the data protection.
 
 from __future__ import annotations
 
+from ._version import __version__
 from .export import events_to_csv, interest_areas_to_csv, log_to_csv
 from .markers import (
     EyeLinkMarkerSink,
@@ -40,7 +41,9 @@ from .session import (
     Presenter,
     QuestionResponse,
     ReadingSession,
+    SessionAborted,
     SessionResult,
+    SetupRecord,
 )
 from .stimuli import Question, StimulusItem, StimulusSet, load_passages, load_stimulus_set
 from .storage import EventLog, IntegrityError, recover_events
@@ -57,8 +60,6 @@ from .text import (
 )
 from .trackers import EyeLinkTracker, GazeSample, NullTracker, Tracker
 from .webcam import WebcamTracker
-
-__version__ = "0.1.0"
 
 __all__ = [
     "__version__",
@@ -106,7 +107,9 @@ __all__ = [
     "WebcamTracker",
     # session
     "ReadingSession",
+    "SessionAborted",
     "SessionResult",
+    "SetupRecord",
     "Presenter",
     "HeadlessPresenter",
     "PsychoPyPresenter",

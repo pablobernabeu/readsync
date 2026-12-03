@@ -16,7 +16,16 @@ without PsychoPy.
 
 Events are stamped with ``t`` on the presenter's session clock, so one log has a
 single time base. Gaze events also carry the sample's time on the tracker's own
-clock as ``tracker_t``, for cross-checking against the tracker's data file.
+clock as ``tracker_t``, for cross-checking against the tracker's data file. The
+session polls the tracker once per frame. Each ``passage_offset`` gives the
+number of frames in the passage as ``frames`` and, where the presenter reports
+them, the frames it dropped as ``dropped_frames``.
+
+``session_start`` records the readsync and Python versions and the platform,
+the time in UTC at which the session started, the layout from which the word
+boxes are computed and a SHA-256 digest of each passage's text, so that the log
+shows which software and materials produced it. It also records the physical
+set-up when a :class:`SetupRecord` is given.
 
 Each passage is one tracker trial. Recording starts at the passage and stops at
 its end, and the drift check runs before recording starts, while the tracker is
@@ -24,20 +33,30 @@ idle, which is the order SR Research's trial structure requires.
 
 Questions, drift checks and trial messages are optional capabilities,
 discovered on the collaborators at run time. A presenter that implements
-``ask`` (and, for the information-seeking regime, ``show_prompt``) collects
-responses. A tracker that implements ``drift_correct`` is checked before each
-passage, and one that implements ``begin_trial`` and ``end_trial`` is told
-where each trial starts and ends, which is how the EyeLink data file receives
-its trial and interest-area messages. Backends without these methods run
+``ask`` collects responses, and one that implements ``show_prompt`` shows the
+questions before the passage under the information-seeking regime. A tracker
+that implements ``drift_correct`` is checked before each passage, and checked
+again for as long as it sets ``repeat_drift_check``. One that implements
+``begin_trial`` and ``end_trial`` is told where each trial starts and ends,
+which is how the EyeLink data file receives its trial and interest-area
+messages. ``end_trial`` receives the trial's variables: the passage, the
+trial's condition and pair, the target word's interest-area number and the
+trial's status. The interest-area number is the word's index plus one, as Data
+Viewer numbers interest areas from 1. Backends without these methods run
 without them.
 """
 
 from __future__ import annotations
 
+import hashlib
+import platform
 import uuid
-from dataclasses import dataclass
-from typing import Protocol, runtime_checkable
+from collections.abc import Callable, Sequence
+from dataclasses import asdict, dataclass
+from datetime import datetime, timezone
+from typing import Literal, Protocol, runtime_checkable
 
+from ._version import __version__
 from .markers import Marker, MarkerSink, NullMarkerSink
 from .security import NetworkGuard
 from .stimuli import Question, StimulusItem
@@ -57,8 +76,22 @@ __all__ = [
     "HeadlessPresenter",
     "QuestionResponse",
     "ReadingSession",
+    "SessionAborted",
     "SessionResult",
+    "SetupRecord",
 ]
+
+
+class SessionAborted(RuntimeError):
+    """Raised by a presenter when the experimenter stops the session.
+
+    The session then closes as it does after any other error. Recording
+    stops if it was running, and the open trial is closed as aborted.
+    ``session_end`` is logged with the status ``aborted`` and the exception
+    ``SessionAborted``. The tracker and the presenter are closed, and the
+    EyeLink's data file is received as the tracker closes. The exception is
+    then raised again for the script to handle.
+    """
 
 
 @runtime_checkable
@@ -71,13 +104,22 @@ class Presenter(Protocol):
     the reader has signalled that they have finished the passage. ``end_passage``
     clears the display. ``close`` releases any resources.
 
-    Three further methods are optional and looked up at run time, outside this
+    Further members are optional and looked up at run time, outside this
     protocol. ``now()`` returns the session clock, so that events outside a
     passage, such as calibration and the session boundaries, are stamped on the
     same clock. ``ask(question)`` presents a yes/no comprehension question and
     returns a :class:`QuestionResponse`. ``show_prompt(text)`` displays a
     question before its passage, for the information-seeking regime, and
-    returns the time at which the reader moved on.
+    returns the time at which the reader moved on. ``describe()`` returns the
+    settings recorded with ``session_start``. ``dropped_frames()`` returns the
+    number of frames dropped since ``start_passage``, or ``None`` when the
+    presenter cannot tell, and is recorded with the passage's offset. ``size``
+    is the window's ``(width, height)`` in pixels. Without it, the session can
+    check neither that each passage fits the window nor that the tracker's
+    ``screen_size`` matches it.
+
+    ``tick``, ``ask`` and ``show_prompt`` may raise :class:`SessionAborted`
+    when the experimenter stops the session.
     """
 
     def start_passage(self, passage: Passage, areas: list[InterestArea]) -> None: ...
@@ -105,6 +147,11 @@ class HeadlessPresenter:
     event times are monotonic. Deterministic, so tests are stable. Questions take
     ``seconds_per_question`` each and are answered from ``scripted_responses`` by
     question id, defaulting to yes, so response handling is testable end to end.
+    With ``abort_after_s``, the first frame, prompt or question that begins once
+    the virtual clock has reached that many seconds raises
+    :class:`SessionAborted`, as an experimenter's quit key does on a screen. A
+    script's handling of a stopped session can then be tested without a
+    display.
     """
 
     def __init__(
@@ -114,20 +161,30 @@ class HeadlessPresenter:
         rate_hz: int = 60,
         seconds_per_question: float = 1.0,
         scripted_responses: dict[str, bool] | None = None,
+        abort_after_s: float | None = None,
     ) -> None:
         self.seconds_per_passage = seconds_per_passage
         self.rate_hz = rate_hz
         self.seconds_per_question = seconds_per_question
         self.scripted_responses = dict(scripted_responses or {})
+        self.abort_after_s = abort_after_s
         self._clock = 0.0
         self._frames = 0
         self._i = 0
+
+    def _check_abort(self) -> None:
+        """Raise :class:`SessionAborted` once the clock reaches ``abort_after_s``."""
+        if self.abort_after_s is not None and self._clock >= self.abort_after_s:
+            raise SessionAborted(
+                f"stopped at {self._clock:.3f} s of virtual time, as abort_after_s asks"
+            )
 
     def start_passage(self, passage: Passage, areas: list[InterestArea]) -> None:
         self._frames = max(1, int(self.seconds_per_passage * self.rate_hz))
         self._i = 0
 
     def tick(self) -> tuple[float, bool]:
+        self._check_abort()
         self._clock += 1.0 / self.rate_hz
         self._i += 1
         return self._clock, self._i >= self._frames
@@ -139,14 +196,20 @@ class HeadlessPresenter:
         return self._clock
 
     def show_prompt(self, text: str) -> float:
+        self._check_abort()
         self._clock += self.seconds_per_question
         return self._clock
 
     def ask(self, question: Question) -> QuestionResponse:
+        self._check_abort()
         onset = self._clock
         self._clock += self.seconds_per_question
         response = self.scripted_responses.get(question.id, True)
         return QuestionResponse(onset=onset, response_time=self._clock, response=response)
+
+    def describe(self) -> dict[str, object]:
+        """The settings the session records with its start."""
+        return {"presenter": "headless", "rate_hz": self.rate_hz}
 
     def close(self) -> None:
         return None
@@ -169,6 +232,64 @@ class SessionResult:
     log_head: tuple[int, str]
 
 
+_LIGHTING = ("dark", "moderate", "light")
+
+
+def _check_length(name: str, value: object) -> None:
+    """Raise ``ValueError`` unless ``value`` is a plausible length in metres."""
+    # Screens and viewing distances in reading studies are well under 5 m, and
+    # a value typed in centimetres, such as 60 for 0.6 m, is above that.
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 < value < 5:
+        raise ValueError(
+            f"{name} must be a length in metres, greater than 0 and less than 5, got {value!r}"
+        )
+
+
+@dataclass(frozen=True)
+class SetupRecord:
+    """The physical set-up of a session, recorded with ``session_start``.
+
+    Every field is optional. ``viewing_distance_m`` is the distance from the
+    eyes to the screen and ``screen_size_m`` the width and height of the
+    screen's visible area, all in metres. ``head_support`` names the chin rest
+    or other support, in at most 60 characters. ``lighting`` is the room's
+    lighting, ``dark``, ``moderate`` or ``light``, in the wording of item A8 of
+    the minimal reporting guideline for eye-tracking research (Dunn et al.,
+    2024). Each length must be greater than 0 and less than 5, so that a value
+    typed in centimetres is refused. A value outside these limits raises
+    ``ValueError``.
+
+    The record has no field for notes, because the event CSV is not encrypted,
+    and notes about a participant do not belong in it.
+    """
+
+    viewing_distance_m: float | None = None
+    screen_size_m: tuple[float, float] | None = None
+    head_support: str | None = None
+    lighting: Literal["dark", "moderate", "light"] | None = None
+
+    def __post_init__(self) -> None:
+        if self.viewing_distance_m is not None:
+            _check_length("viewing_distance_m", self.viewing_distance_m)
+        size = self.screen_size_m
+        if size is not None:
+            if isinstance(size, str) or not isinstance(size, Sequence) or len(size) != 2:
+                raise ValueError(
+                    f"screen_size_m must be a (width, height) pair in metres, got {size!r}"
+                )
+            for length in size:
+                _check_length("screen_size_m", length)
+            # A list would stay open to changes after these checks.
+            object.__setattr__(self, "screen_size_m", tuple(size))
+        support = self.head_support
+        if support is not None and (not isinstance(support, str) or len(support) > 60):
+            raise ValueError("head_support must be text of at most 60 characters")
+        if self.lighting is not None and self.lighting not in _LIGHTING:
+            raise ValueError(
+                f"lighting must be one of {', '.join(_LIGHTING)}, got {self.lighting!r}"
+            )
+
+
 class ReadingSession:
     """Run a reading session and record it to an encrypted log.
 
@@ -181,10 +302,15 @@ class ReadingSession:
         Injected collaborators, so the session is testable without hardware.
     marker_sink:
         Where word, region and passage markers are sent. Defaults to in-memory.
+        An object without a callable ``send`` method raises ``TypeError``.
     layout:
         The fixed-width layout used to compute word interest areas. The presenter
         draws each word at the matching position, so the on-screen geometry and
         the analysis interest areas agree.
+    setup:
+        The physical set-up, recorded with ``session_start`` when given. A
+        value that is neither ``None`` nor a :class:`SetupRecord` raises
+        ``TypeError``.
     offline:
         When true (the default), the run is wrapped in a ``NetworkGuard``.
     """
@@ -198,14 +324,32 @@ class ReadingSession:
         log: EventLog,
         marker_sink: MarkerSink | None = None,
         layout: FixedWidthLayout | None = None,
+        setup: SetupRecord | None = None,
         offline: bool = True,
     ) -> None:
         self.participant = participant
         self.tracker = tracker
         self.presenter = presenter
         self.log = log
-        self.marker_sink = marker_sink or NullMarkerSink()
-        self.layout = layout or FixedWidthLayout()
+        self.marker_sink = marker_sink if marker_sink is not None else NullMarkerSink()
+        # Checked here, so that a wrong sink fails before the participant is
+        # calibrated and not at the first marker. An isinstance check against
+        # MarkerSink would accept a sink class that was never instantiated, and
+        # from Python 3.12 it refuses sinks that provide send through __getattr__.
+        if isinstance(self.marker_sink, type) or not callable(
+            getattr(self.marker_sink, "send", None)
+        ):
+            raise TypeError(
+                f"marker_sink must be a marker sink with a send method, got {self.marker_sink!r}"
+            )
+        self.layout = layout if layout is not None else FixedWidthLayout()
+        # A mapping could carry free-form notes about a participant into the
+        # unencrypted CSV export, so only the closed record is accepted.
+        if setup is not None and not isinstance(setup, SetupRecord):
+            raise TypeError(
+                f"setup must be a SetupRecord or None, got an object of type {type(setup).__name__}"
+            )
+        self.setup = setup
         self.offline = offline
         self._last_calibration: str | None = None
 
@@ -229,9 +373,11 @@ class ReadingSession:
         # a target word inside a sentence-level region, each get their events.
         active: list[Region] = []
         onset_logged = False
+        frames = 0
         try:
             while True:
                 t, finished = self.presenter.tick()
+                frames += 1
                 if not onset_logged:
                     self._emit(
                         Marker("passage_onset", t, {"passage": passage.id}),
@@ -281,18 +427,36 @@ class ReadingSession:
                         self._region_event(
                             "region_exit", t, passage.id, region, reason="passage_end"
                         )
-                    self._emit(
-                        Marker("passage_offset", t, {"passage": passage.id}),
-                        {"type": "passage_offset", "t": t, "passage": passage.id},
-                    )
+                    offset: dict[str, object] = {
+                        "type": "passage_offset", "t": t, "passage": passage.id, "frames": frames
+                    }
+                    dropped_frames = getattr(self.presenter, "dropped_frames", None)
+                    dropped = dropped_frames() if dropped_frames is not None else None
+                    if dropped is not None:
+                        offset["dropped_frames"] = dropped
+                    self._emit(Marker("passage_offset", t, {"passage": passage.id}), offset)
                     break
         finally:
             self.presenter.end_passage()
 
     def _drift_check(self, passage_id: str) -> None:
+        """Run the tracker's drift check before a passage, as often as it asks.
+
+        A tracker asks for another attempt through ``repeat_drift_check``, as
+        the EyeLink does when Escape opens its Setup menu, so recording starts
+        only after a check that was not escaped. Each attempt is logged as its
+        own ``drift_check`` event.
+        """
         drift = getattr(self.tracker, "drift_correct", None)
         if drift is None:
             return
+        while True:
+            self._drift_attempt(drift, passage_id)
+            if not getattr(self.tracker, "repeat_drift_check", False):
+                return
+
+    def _drift_attempt(self, drift: Callable[[], float | None], passage_id: str) -> None:
+        """Run one drift check and log it, with any calibration it led to."""
         error = drift()
         event: dict[str, object] = {
             "type": "drift_check", "t": self._now(), "passage": passage_id, "error": error
@@ -302,7 +466,7 @@ class ReadingSession:
         # no error is taken to have been aborted or escalated.
         status = getattr(self.tracker, "last_drift_status", None)
         if status is not None:
-            event["status"] = status
+            event["drift_status"] = status
         self.log.append(event)
         escalated = status != 0 if status is not None else error is None
         # The calibration outcome is logged after an escalated check and whenever
@@ -370,6 +534,37 @@ class ReadingSession:
             layouts.append(areas)
         return layouts
 
+    def _record(self, items: list[StimulusItem]) -> dict[str, object]:
+        """What ``session_start`` records about the software, materials and set-up.
+
+        Computed before the tracker connects, so that a passage id given to two
+        different texts fails before the participant is calibrated.
+        """
+        hashes: dict[str, str] = {}
+        for item in items:
+            passage = item.passage
+            digest = hashlib.sha256(passage.text.encode("utf-8")).hexdigest()
+            if hashes.setdefault(passage.id, digest) != digest:
+                raise ValueError(
+                    f"the passage id {passage.id!r} is given to two different texts, so the "
+                    "log could not say which one its events refer to"
+                )
+        record: dict[str, object] = {
+            "passages_sha256": hashes,
+            "layout": asdict(self.layout),
+            "software": {
+                "readsync": __version__,
+                "python": platform.python_version(),
+                # The platform string names the operating system and its
+                # release and, on Linux and macOS, the machine's architecture.
+                # It never names the computer or its user.
+                "platform": platform.platform(),
+            },
+        }
+        if self.setup is not None:
+            record["setup"] = asdict(self.setup)
+        return record
+
     def _describe(self) -> dict[str, object]:
         """The settings that the tracker and presenter report, for the record."""
         settings: dict[str, object] = {}
@@ -379,30 +574,57 @@ class ReadingSession:
                 settings[name] = describe()
         return settings
 
+    def _trial_variables(self, item: StimulusItem, status: str) -> dict[str, object]:
+        """The variables that close an item's trial in the tracker's data file.
+
+        A Data Viewer interest-area report can keep the rows whose interest
+        area is ``target_ia``, or ``target_ia + 1`` for the word after the
+        target, and ``pair`` identifies the item across its conditions.
+        Variables that an item does not define are ``None``.
+        """
+        target = item.target_index
+        return {
+            "passage": item.passage.id,
+            "condition": item.condition,
+            "pair": item.properties.get("pair"),
+            # Data Viewer numbers interest areas from 1 (see readsync.dataviewer).
+            "target_ia": None if target is None else target + 1,
+            "status": status,
+        }
+
     def _run_item(self, item: StimulusItem, areas: list[InterestArea]) -> None:
         """Run one item as one tracker trial.
 
         The order follows SR Research's trial structure: the trial is opened,
         the drift check runs while the tracker is idle, recording covers the
-        passage only, and the trial is closed after the questions.
+        passage only, and the trial is closed after the questions. An item that
+        stops early has its trial closed at once. The trial's variables include
+        its ``status``, which is ``completed``, or ``aborted`` for an item that
+        stopped early.
         """
         passage = item.passage
         begin_trial = getattr(self.tracker, "begin_trial", None)
+        end_trial = getattr(self.tracker, "end_trial", None)
         if begin_trial is not None:
             begin_trial(passage.id, areas)
-        if item.question_position == "before":
-            self._show_prompts(item)
-        self._drift_check(passage.id)
-        self.tracker.start_recording()
+        status = "aborted"
         try:
-            self._run_passage(passage, item.regions, areas)
+            if item.question_position == "before":
+                self._show_prompts(item)
+            self._drift_check(passage.id)
+            self.tracker.start_recording()
+            try:
+                self._run_passage(passage, item.regions, areas)
+            finally:
+                self.tracker.stop_recording()
+                self.log.sync()
+            self._ask_questions(item)
+            status = "completed"
         finally:
-            self.tracker.stop_recording()
-            self.log.sync()
-        self._ask_questions(item)
-        end_trial = getattr(self.tracker, "end_trial", None)
-        if end_trial is not None:
-            end_trial({"passage": passage.id, "condition": item.condition})
+            # A trial that was opened is closed whatever happened, so the
+            # tracker's data file never holds a trial without its result.
+            if end_trial is not None:
+                end_trial(self._trial_variables(item, status))
 
     def _run(self, items: list[StimulusItem]) -> SessionResult:
         if len(self.log):
@@ -423,6 +645,7 @@ class ReadingSession:
                 "so gaze would not line up with the words"
             )
         layouts = self._lay_out(items)
+        record = self._record(items)
         session_id = uuid.uuid4().hex
         end: dict[str, object] = {"status": "aborted"}
         started = False
@@ -444,7 +667,9 @@ class ReadingSession:
                     "t": self._now(),
                     "participant": self.participant,
                     "session": session_id,
+                    "started_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                     "planned": [item.passage.id for item in items],
+                    **record,
                     **self._describe(),
                 }
             )
@@ -453,7 +678,7 @@ class ReadingSession:
                 self._run_item(item, areas)
             end = {"status": "completed"}
         except BaseException as exc:
-            end["error"] = type(exc).__name__
+            end["exception"] = type(exc).__name__
             raise
         finally:
             # Each step runs even if an earlier one fails, so the tracker's data
@@ -496,9 +721,10 @@ class ReadingSession:
         :func:`readsync.stimuli.load_stimulus_set`. Region enter and exit
         markers are emitted as gaze moves through annotated regions. Where the
         presenter implements ``ask``, each item's questions are asked after its
-        passage, and under the information-seeking regime also shown before it,
-        and every response is scored and logged. With a presenter that cannot
-        ask, the questions are skipped and no response events appear.
+        passage and every response is scored and logged. Where it implements
+        ``show_prompt``, items under the information-seeking regime also show
+        their questions before the passage. A presenter without ``ask``
+        produces no response events.
         """
         if self.offline:
             with NetworkGuard():
