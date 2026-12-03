@@ -309,6 +309,54 @@ def test_fillers_between_pairs_leave_the_conditions_balanced(tmp_path: Path) -> 
         assert counts == {"high": 3, "low": 3, None: 6}
 
 
+def test_members_rotate_in_condition_order_whatever_their_file_order(tmp_path: Path) -> None:
+    items: list[dict[str, object]] = []
+    for k in range(4):
+        members: list[dict[str, object]] = [
+            {"id": f"p{k}h", "text": "a", "pair": f"p{k}", "condition": "high"},
+            {"id": f"p{k}l", "text": "b", "pair": f"p{k}", "condition": "low"},
+        ]
+        items += members if k % 2 == 0 else members[::-1]
+    stim = _set_of(tmp_path, items)
+    assert sorted(_ids(stim.presentation_list(0, seed=0))) == ["p0h", "p1l", "p2h", "p3l"]
+    assert sorted(_ids(stim.presentation_list(1, seed=0))) == ["p0l", "p1h", "p2l", "p3h"]
+    # The bundled length set lists the short member of each pair first, and
+    # 'long' sorts before 'short'.
+    length = load_stimulus_set(_LENGTH).presentation_list(0, seed=0)
+    assert Counter(item.condition for item in length) == {"long": 9, "short": 8}
+
+
+def test_pair_members_are_ordered_by_condition_not_by_id(tmp_path: Path) -> None:
+    stim = _set_of(tmp_path, [
+        {"id": "a", "text": "one", "pair": "p", "condition": "y"},
+        {"id": "b", "text": "two", "pair": "p", "condition": "x"},
+    ])
+    assert _ids(stim.presentation_list(0)) == ["b"]
+
+
+def test_a_presentation_list_rotates_three_conditions(tmp_path: Path) -> None:
+    # Each pair lists its members out of condition order, which the rotation must ignore.
+    stim = _set_of(tmp_path, [
+        {"id": f"p{k}{c}", "text": "word", "pair": f"p{k}", "condition": c}
+        for k in range(6) for c in "cab"
+    ])
+    shown: list[str] = []
+    for n in range(3):
+        chosen = stim.presentation_list(n, seed=0)
+        assert Counter(item.condition for item in chosen) == {"a": 2, "b": 2, "c": 2}
+        shown += _ids(chosen)
+    assert sorted(shown) == sorted(_ids(stim.items))
+    # List n takes member (k + n) mod 3 of the k-th pair, its members ordered by condition.
+    assert sorted(_ids(stim.presentation_list(1, seed=0))) == [
+        "p0b", "p1c", "p2a", "p3b", "p4c", "p5a"]
+
+
+def test_an_unseeded_list_is_shuffled_afresh_on_each_call() -> None:
+    # Three shuffles of 15 items all agree with a probability of (1/15!) ** 2.
+    stim = load_stimulus_set(_CONTROLLED)
+    assert len({tuple(_ids(stim.presentation_list(0))) for _ in range(3)}) > 1
+
+
 @pytest.mark.parametrize(
     ("conditions", "message"),
     [
