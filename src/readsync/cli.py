@@ -46,6 +46,11 @@ _FAILED = 1
 _USAGE = 2
 _RECOVERED = 3
 
+# What EventLog and recover_events raise when a record decrypts under the key
+# but is not a record of a log, such as JSON that is not an object.
+_NOT_A_RECORD = (ValueError, LookupError, TypeError, AttributeError)
+_UNVERIFIED = (DecryptionError, IntegrityError, *_NOT_A_RECORD)
+
 _EPILOG = """\
 Run readsync COMMAND --help for the options of a command. Keys are read from
 files, or from standard input with --key-file -, and never from the command
@@ -97,6 +102,13 @@ def _rate(text: str) -> float:
 def _read_key(source: str) -> bytes:
     """Return the key held in the file ``source``, or on standard input for ``-``."""
     if source == "-":
+        if sys.stdin is None:
+            # Python sets sys.stdin to None when it starts with standard input
+            # closed.
+            raise _UsageError(
+                "--key-file - reads the key from standard input, which is closed here. "
+                "Pipe the key in, or give the path of the key file."
+            )
         if sys.stdin.isatty():
             # Typing the key would show it on the screen.
             raise _UsageError(
@@ -145,7 +157,15 @@ def _read_log(path: Path, key: bytes) -> tuple[list[dict[str, Any]], tuple[int, 
 def _damage(path: Path, key: bytes, error: Exception) -> tuple[list[dict[str, Any]], str]:
     """Return the verified events before the damage in a log that failed
     verification with ``error``, and a description of the damage."""
-    events, problem = recover_events(path, key=key)
+    try:
+        events, problem = recover_events(path, key=key)
+    except _NOT_A_RECORD:
+        # recover_events raises, instead of returning the records before it,
+        # at a record that is JSON but not a record of a log, such as a list.
+        return [], (
+            "a record decrypts under the key but is not a record of a readsync log, so the "
+            "file is not a readsync log, or someone who holds the key altered it"
+        )
     if problem is None:
         # A second reading found no damage, so the file changed between the
         # two, as when a session is still writing it.
@@ -159,12 +179,20 @@ def _damage(path: Path, key: bytes, error: Exception) -> tuple[list[dict[str, An
             f"the hash chain breaks at record {first}, so records were removed, reordered "
             "or inserted"
         )
+    if isinstance(error, DecryptionError):
+        if first == 0:
+            return events, (
+                "record 0 cannot be decrypted, so the key is wrong, the first record is "
+                "damaged or the file is not a readsync log"
+            )
+        return events, f"record {first} cannot be decrypted, so it was altered or damaged"
+    not_a_record = f"record {first} decrypts under the key but is not a record of a readsync log"
     if first == 0:
         return events, (
-            "record 0 cannot be decrypted, so the key is wrong, the first record is "
-            "damaged or the file is not a readsync log"
+            f"{not_a_record}, so the file is not a readsync log, or someone who holds the key "
+            "altered it"
         )
-    return events, f"record {first} cannot be decrypted, so it was altered or damaged"
+    return events, f"{not_a_record}, so someone who holds the key altered the log"
 
 
 def _verified_before(n: int) -> str:
@@ -290,7 +318,7 @@ def _cmd_verify(args: argparse.Namespace) -> int:
     key = _read_key(args.key_file)
     try:
         events, (count, chain) = _read_log(path, key)
-    except (DecryptionError, IntegrityError) as exc:
+    except _UNVERIFIED as exc:
         before, damage = _damage(path, key, exc)
         print(
             f"readsync: {path} failed verification: {damage}.{_verified_before(len(before))}",
@@ -331,7 +359,7 @@ def _cmd_export(args: argparse.Namespace) -> int:
     status = _OK
     try:
         events, _ = _read_log(path, key)
-    except (DecryptionError, IntegrityError) as exc:
+    except _UNVERIFIED as exc:
         events, damage = _damage(path, key, exc)
         failed = f"readsync: {path} failed verification: {damage}."
         if not args.recover or not events:

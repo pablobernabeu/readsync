@@ -19,7 +19,7 @@ from readsync import __version__, cli
 from readsync.cli import main
 from readsync.export import events_to_csv, log_to_csv
 from readsync.quality import log_quality, quality_to_json
-from readsync.security import DecryptionError, read_key_file
+from readsync.security import DecryptionError, encrypt, read_key_file
 from readsync.session import HeadlessPresenter, ReadingSession, SessionResult
 from readsync.storage import EventLog, recover_events
 from readsync.text import FixedWidthLayout, Passage
@@ -271,6 +271,43 @@ def test_verify_with_another_key_says_the_key_may_be_wrong(
     assert "record 0 cannot be decrypted, so the key is wrong" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize(
+    ("record", "plaintext", "damage"),
+    [
+        (
+            5,
+            b"not json",
+            "record 5 decrypts under the key but is not a record of a readsync log, so "
+            "someone who holds the key altered the log. The 5 records before it verify.",
+        ),
+        (
+            0,
+            b"not json",
+            "record 0 decrypts under the key but is not a record of a readsync log, so the "
+            "file is not a readsync log, or someone who holds the key altered it.",
+        ),
+        (
+            5,
+            b"[1, 2]",
+            "a record decrypts under the key but is not a record of a readsync log, so the "
+            "file is not a readsync log, or someone who holds the key altered it.",
+        ),
+    ],
+)
+def test_verify_fails_on_a_record_that_decrypts_but_is_not_a_log_record(
+    session: _Session,
+    capsys: pytest.CaptureFixture[str],
+    record: int,
+    plaintext: bytes,
+    damage: str,
+) -> None:
+    lines = session.lines()
+    lines[record] = encrypt(plaintext, read_key_file(session.key_file))
+    foreign = session.write_lines(lines, "foreign.log")
+    assert _verify(session, log=foreign) == 1
+    assert capsys.readouterr().err == f"readsync: {foreign} failed verification: {damage}\n"
+
+
 def test_verify_writes_nothing(session: _Session, tmp_path: Path) -> None:
     before = _snapshot(tmp_path)
     assert _verify(session, "--head", session.head) == 0
@@ -324,6 +361,17 @@ def test_the_key_can_come_from_standard_input(
     piped = io.TextIOWrapper(io.BytesIO(session.key_file.read_bytes()))
     monkeypatch.setattr(sys, "stdin", piped)
     assert main(["verify", str(session.log), "--key-file", "-"]) == 0
+
+
+def test_a_closed_standard_input_is_reported_as_a_usage_error(
+    session: _Session, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(sys, "stdin", None)  # as Python sets it when the input is closed
+    assert main(["verify", str(session.log), "--key-file", "-"]) == 2
+    assert capsys.readouterr().err == (
+        "readsync: error: --key-file - reads the key from standard input, which is closed "
+        "here. Pipe the key in, or give the path of the key file.\n"
+    )
 
 
 def test_a_terminal_on_standard_input_is_not_read(
@@ -484,6 +532,19 @@ def test_a_damaged_log_is_exported_only_with_recover(
     recovered, _ = recover_events(torn, key=read_key_file(session.key_file))
     assert len(recovered) == session.result.log_head[0]
     assert out.read_bytes() == events_to_csv(recovered, tmp_path / "expected.csv").read_bytes()
+
+
+def test_recover_exports_the_records_before_one_that_is_not_a_log_record(
+    session: _Session, tmp_path: Path
+) -> None:
+    key = read_key_file(session.key_file)
+    lines = session.lines()
+    lines[5] = encrypt(b"not json", key)
+    out = tmp_path / "s1.csv"
+    foreign = session.write_lines(lines, "foreign.log")
+    assert _export(session, "--events", str(out), "--recover", log=foreign) == 3
+    kept = EventLog(session.log, key=key).events()[:5]
+    assert out.read_bytes() == events_to_csv(kept, tmp_path / "expected.csv").read_bytes()
 
 
 def test_recover_writes_nothing_when_no_record_verifies(session: _Session, tmp_path: Path) -> None:
