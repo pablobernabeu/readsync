@@ -313,13 +313,14 @@ class EyeLinkTracker:
     receive_to:
         Local path for the fetched data file. Defaults to ``edf_name`` in the
         working directory. Give each session its own local data file.
-        :meth:`connect` refuses one that already exists or that has
-        interest-area sets named after it, because pylink would save the new
-        data file under another, unused name, and the new sets would replace
-        the earlier session's. With ``interest_area_files``, a message in the
-        data file names each set after this file, so the file's name must
-        contain no whitespace and have at most 105 characters before its
-        extension.
+        :meth:`connect` refuses one that already exists, because pylink would
+        save the new data file under another, unused name. With
+        ``interest_area_files``, it also refuses one that has interest-area
+        sets named after it, because the new session's sets would take their
+        names. Names are compared ignoring case, as on Windows and macOS. A
+        message in the data file names each set after this file, so with
+        ``interest_area_files`` the file's name must contain no whitespace and
+        have at most 105 characters before its extension.
     graphics:
         A ready-made calibration graphics environment. Without either this or
         ``graphics_factory``, pylink's built-in SDL graphics are used. They need
@@ -453,7 +454,7 @@ class EyeLinkTracker:
             raise FileExistsError(
                 f"{found[0]} is from an earlier session. Give each session its own "
                 "receive_to, or its own edf_name when receive_to is not set, so that "
-                "its data file and interest-area sets do not replace another session's."
+                "its data file and interest-area sets do not take another session's names."
             )
 
     def _configure(self, pylink: Any) -> None:
