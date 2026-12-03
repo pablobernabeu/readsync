@@ -350,6 +350,23 @@ def test_the_ttl_sink_refuses_a_port_without_set_data(port: object) -> None:
         TTLMarkerSink(port)
 
 
+def test_a_port_that_cannot_be_written_fails_when_the_sink_is_created() -> None:
+    class _DeadPort:
+        def setData(self, data: int) -> None:  # PsychoPy's name for the method
+            raise OSError("no parallel port at 0x0378")
+
+    with pytest.raises(OSError, match="no parallel port"):
+        TTLMarkerSink(_DeadPort())
+
+
+def test_pulse_s_reports_the_checked_value_and_cannot_be_changed() -> None:
+    sink = TTLMarkerSink(_Port(), pulse_s=0.004)
+    assert sink.pulse_s == 0.004
+    with pytest.raises(AttributeError):
+        sink.pulse_s = 10  # type: ignore[misc]
+    assert sink.pulse_s == 0.004
+
+
 def test_the_eyelink_messages_are_sent_before_the_lines_rise() -> None:
     calls: Calls = []
     sink = MultiMarkerSink(
