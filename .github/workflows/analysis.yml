@@ -1,0 +1,54 @@
+# Test examples/analyse_pymovements.py against the latest pymovements release.
+# pymovements has not reached version 1.0, so a new release can change what the
+# recipe relies on. The workflow runs once a month, on request and on pull
+# requests that change the recipe, its test or the readsync modules that write the
+# trial messages and the interest-area CSV. A new pymovements release can make it
+# fail without any change to readsync, so it is not a required check. Eyekit is
+# left out, because it needs the native cairo library. Each action is pinned to a
+# release's commit, as in ci.yml, and the comment beside each pin names the
+# release.
+name: Analysis recipe
+
+on:
+  schedule:
+    # 06:17 UTC on the third day of each month.
+    - cron: "17 6 3 * *"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "examples/analyse_pymovements.py"
+      - "tests/test_analysis_recipe.py"
+      - ".github/workflows/analysis.yml"
+      - "src/readsync/dataviewer.py"
+      - "src/readsync/export.py"
+      - "src/readsync/markers.py"
+      - "src/readsync/session.py"
+      - "src/readsync/text.py"
+      - "src/readsync/trackers.py"
+
+permissions:
+  contents: read
+
+jobs:
+  recipe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Install
+        run: python -m pip install -e ".[dev]" "pymovements>=0.28"
+      # The test skips when pymovements cannot be imported, so without this check
+      # a failed installation would pass unnoticed. The version tested shows in
+      # the log.
+      - name: Check that pymovements has the reading measures
+        run: >-
+          python -c "import pymovements;
+          from pymovements.measure.reading import compute_reading_measures;
+          print('pymovements', pymovements.__version__)"
+      - name: Test the recipe
+        run: pytest -p no:cacheprovider -rs tests/test_analysis_recipe.py
