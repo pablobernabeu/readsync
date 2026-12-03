@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import math
 import platform
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -50,6 +51,20 @@ def test_session_start_records_when_the_session_started_in_utc(tmp_path: Path) -
     after = datetime.now(timezone.utc)
     started = datetime.strptime(start["started_utc"], "%Y-%m-%dT%H:%M:%SZ")
     assert before <= started.replace(tzinfo=timezone.utc) <= after
+
+
+@pytest.mark.skipif(not hasattr(time, "tzset"), reason="time.tzset is available only on Unix")
+def test_started_utc_does_not_follow_the_local_time_zone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # On a machine set to UTC, as CI runners are, local time would pass the test above.
+    monkeypatch.setenv("TZ", "JST-9")  # POSIX form of UTC+9, which needs no time zone database
+    time.tzset()
+    try:
+        test_session_start_records_when_the_session_started_in_utc(tmp_path)
+    finally:
+        monkeypatch.undo()
+        time.tzset()
 
 
 def test_session_start_records_the_layout_that_defines_the_word_boxes(tmp_path: Path) -> None:
