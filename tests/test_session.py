@@ -818,3 +818,48 @@ def test_each_trial_carries_its_item_pair_and_target_interest_area(tmp_path: Pat
             "status": "completed",
         },
     ]
+
+
+def test_session_aborted_is_a_runtime_error_exported_by_the_package() -> None:
+    import readsync
+    from readsync.session import SessionAborted
+
+    assert readsync.SessionAborted is SessionAborted
+    assert issubclass(SessionAborted, RuntimeError)
+
+
+def test_the_headless_presenter_stops_once_its_clock_reaches_abort_after_s() -> None:
+    from readsync.session import SessionAborted
+
+    presenter = HeadlessPresenter(rate_hz=10, abort_after_s=0.25)
+    presenter.start_passage(Passage(id="p1", text="a"), [])
+    assert [presenter.tick()[0] for _ in range(3)] == pytest.approx([0.1, 0.2, 0.3])
+    question = Question(id="q1", text="Was it?", answer=True)
+    calls = (presenter.tick, lambda: presenter.show_prompt("q"), lambda: presenter.ask(question))
+    for call in calls:
+        with pytest.raises(SessionAborted):
+            call()
+
+
+def test_an_experimenter_abort_closes_the_trial_the_log_and_the_tracker(tmp_path: Path) -> None:
+    from readsync.session import SessionAborted
+
+    class _Closing(_TrialTracker):
+        def close(self) -> None:
+            self.calls.append("close")
+
+    tracker = _Closing()
+    log = EventLog(tmp_path / "s.log", key=new_data_key())
+    session = ReadingSession(
+        participant="p",
+        tracker=tracker,
+        presenter=HeadlessPresenter(abort_after_s=0.5),
+        log=log,
+    )
+    with pytest.raises(SessionAborted):
+        session.run_items([StimulusItem(passage=Passage(id="p1", text="a b c"), condition="high")])
+    assert tracker.calls == ["begin p1 3", "drift", "start", "stop", "end p1 high aborted", "close"]
+    end = log.events()[-1]
+    assert (end["type"], end["status"], end["exception"]) == (
+        "session_end", "aborted", "SessionAborted",
+    )

@@ -41,6 +41,7 @@ from .session import (
     Presenter,
     QuestionResponse,
     ReadingSession,
+    SessionAborted,
     SessionResult,
 )
 from .stimuli import Question, StimulusItem, StimulusSet, load_passages, load_stimulus_set
@@ -105,6 +106,7 @@ __all__ = [
     "WebcamTracker",
     # session
     "ReadingSession",
+    "SessionAborted",
     "SessionResult",
     "Presenter",
     "HeadlessPresenter",

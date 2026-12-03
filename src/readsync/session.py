@@ -60,8 +60,20 @@ __all__ = [
     "HeadlessPresenter",
     "QuestionResponse",
     "ReadingSession",
+    "SessionAborted",
     "SessionResult",
 ]
+
+
+class SessionAborted(RuntimeError):
+    """Raised by a presenter when the experimenter stops the session.
+
+    The session then closes as it does after any other error. Recording
+    stops, the open trial is closed as aborted, ``session_end`` is logged with
+    the status ``aborted`` and the exception ``SessionAborted``, and the
+    tracker and the presenter are closed, which for the EyeLink receives the
+    data file. The exception is then raised again for the script to handle.
+    """
 
 
 @runtime_checkable
@@ -85,6 +97,9 @@ class Presenter(Protocol):
     ``(width, height)`` in pixels. Without it, the session can check neither
     that each passage fits the window nor that the tracker's ``screen_size``
     matches it.
+
+    ``tick``, ``ask`` and ``show_prompt`` may raise :class:`SessionAborted`
+    when the experimenter stops the session.
     """
 
     def start_passage(self, passage: Passage, areas: list[InterestArea]) -> None: ...
@@ -112,6 +127,10 @@ class HeadlessPresenter:
     event times are monotonic. Deterministic, so tests are stable. Questions take
     ``seconds_per_question`` each and are answered from ``scripted_responses`` by
     question id, defaulting to yes, so response handling is testable end to end.
+    With ``abort_after_s``, the first frame, prompt or question that begins once
+    the virtual clock has reached that many seconds raises
+    :class:`SessionAborted`, as an experimenter's quit key does on a screen, so
+    that a script's handling of a stopped session can be tested.
     """
 
     def __init__(
@@ -121,20 +140,30 @@ class HeadlessPresenter:
         rate_hz: int = 60,
         seconds_per_question: float = 1.0,
         scripted_responses: dict[str, bool] | None = None,
+        abort_after_s: float | None = None,
     ) -> None:
         self.seconds_per_passage = seconds_per_passage
         self.rate_hz = rate_hz
         self.seconds_per_question = seconds_per_question
         self.scripted_responses = dict(scripted_responses or {})
+        self.abort_after_s = abort_after_s
         self._clock = 0.0
         self._frames = 0
         self._i = 0
+
+    def _check_abort(self) -> None:
+        """Raise :class:`SessionAborted` once the clock reaches ``abort_after_s``."""
+        if self.abort_after_s is not None and self._clock >= self.abort_after_s:
+            raise SessionAborted(
+                f"stopped at {self._clock:.3f} s of virtual time, as abort_after_s asks"
+            )
 
     def start_passage(self, passage: Passage, areas: list[InterestArea]) -> None:
         self._frames = max(1, int(self.seconds_per_passage * self.rate_hz))
         self._i = 0
 
     def tick(self) -> tuple[float, bool]:
+        self._check_abort()
         self._clock += 1.0 / self.rate_hz
         self._i += 1
         return self._clock, self._i >= self._frames
@@ -146,10 +175,12 @@ class HeadlessPresenter:
         return self._clock
 
     def show_prompt(self, text: str) -> float:
+        self._check_abort()
         self._clock += self.seconds_per_question
         return self._clock
 
     def ask(self, question: Question) -> QuestionResponse:
+        self._check_abort()
         onset = self._clock
         self._clock += self.seconds_per_question
         response = self.scripted_responses.get(question.id, True)
