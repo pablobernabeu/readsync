@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import uuid
+
 import pytest
 
 from readsync.markers import EYELINK_MESSAGE_LIMIT, EyeLinkMarkerSink, Marker
@@ -120,3 +122,37 @@ def test_multi_sink_accepts_only_objects_with_a_send_method() -> None:
     target = NullMarkerSink()
     MultiMarkerSink(_Forwarding(target)).send(Marker("passage_onset", 0.0))
     assert [marker.label for marker in target.markers] == ["passage_onset"]
+
+
+def test_lsl_sink_delivers_markers_through_a_real_outlet() -> None:
+    pylsl = pytest.importorskip("pylsl")
+    from readsync.markers import LSLMarkerSink
+    from readsync.security import NetworkGuard
+
+    # A unique name keeps runs on the same computer from finding each other's streams.
+    name = f"readsync-test-{uuid.uuid4().hex}"
+    sink = LSLMarkerSink(stream_name=name)
+    assert not sink.wait_for_recorder(0.1)
+    sink.send(Marker("passage_onset", 0.0, {"passage": "p0"}))  # before any recorder
+    found = pylsl.resolve_byprop("source_id", name, timeout=5)
+    assert found, "the marker stream could not be discovered on this computer"
+    info = found[0]
+    assert (info.name(), info.type(), info.channel_count()) == (name, "Markers", 1)
+    assert info.nominal_srate() == pylsl.IRREGULAR_RATE
+    assert info.channel_format() == pylsl.cf_string
+    inlet = pylsl.StreamInlet(info)
+    try:
+        inlet.open_stream(timeout=5)
+        assert sink.wait_for_recorder(5)
+        marker = Marker("word_enter", 1.0, {"passage": "p1", "word": "\u00fc \u00e9"})
+        # A session sends its markers under the guard. The strictest one blocks
+        # every connection made through Python's sockets, loopback included.
+        with NetworkGuard(allow_loopback=False):
+            sink.send(marker)
+        sample, _ = inlet.pull_sample(timeout=5)
+        # The marker sent before the recorder connected was not delivered.
+        assert sample == [marker.message()]
+    finally:
+        # Closing the inlet first keeps liblsl from trying to reconnect to the
+        # outlet once the sink is gone.
+        inlet.close_stream()
