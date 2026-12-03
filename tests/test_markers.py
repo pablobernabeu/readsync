@@ -102,13 +102,29 @@ def test_lsl_sink_opens_its_outlet_before_the_first_marker(monkeypatch: pytest.M
     assert created[0].samples == [["passage_onset passage=p1"]]  # type: ignore[attr-defined]
 
 
-def test_multi_sink_accepts_only_objects_with_a_send_method() -> None:
+def test_multi_sink_accepts_only_sinks_that_can_receive_markers() -> None:
     from readsync.markers import MultiMarkerSink, NullMarkerSink
 
-    # A name, a list of sinks and a sink class that was never instantiated.
-    for wrong in ("eeg", [NullMarkerSink()], NullMarkerSink):
-        with pytest.raises(TypeError, match="send"):
+    for wrong in ("eeg", [NullMarkerSink()]):  # a name and a list of sinks
+        with pytest.raises(TypeError, match="with a send method"):
             MultiMarkerSink(NullMarkerSink(), wrong)
+    # A sink class that was never instantiated has a send that needs an instance.
+    with pytest.raises(TypeError, match="the class NullMarkerSink, whose send method needs"):
+        MultiMarkerSink(NullMarkerSink(), NullMarkerSink)
+
+    received: list[str] = []
+
+    class _Port:
+        """A sink used as a class, as a module for a parallel port might be."""
+
+        @staticmethod
+        def send(marker: Marker) -> None:
+            received.append(marker.label)
+
+    class _Recorder:
+        @classmethod
+        def send(cls, marker: Marker) -> None:
+            received.append(marker.label.upper())
 
     class _Forwarding:
         """Forwards attribute lookups to another sink, as a wrapper may."""
@@ -120,7 +136,8 @@ def test_multi_sink_accepts_only_objects_with_a_send_method() -> None:
             return getattr(self._target, name)
 
     target = NullMarkerSink()
-    MultiMarkerSink(_Forwarding(target)).send(Marker("passage_onset", 0.0))
+    MultiMarkerSink(_Port, _Recorder, _Forwarding(target)).send(Marker("passage_onset", 0.0))
+    assert received == ["passage_onset", "PASSAGE_ONSET"]
     assert [marker.label for marker in target.markers] == ["passage_onset"]
 
 

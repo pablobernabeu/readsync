@@ -10,6 +10,7 @@ to several sinks at once or, in development, to an in-memory list.
 
 from __future__ import annotations
 
+import inspect
 import re
 from dataclasses import dataclass, field
 from typing import Any, Protocol, runtime_checkable
@@ -86,16 +87,24 @@ class MarkerSink(Protocol):
 
 
 def _check_sink(sink: object, name: str) -> None:
-    """Raise ``TypeError`` unless ``sink`` is an object with a ``send`` method.
+    """Raise ``TypeError`` unless ``sink`` can receive markers through ``send``.
 
-    A sink class passed without being instantiated is refused too, because its
-    ``send`` cannot be called without an instance.
+    A class is accepted when its ``send`` is a static or class method. A class
+    whose ``send`` is an ordinary method is refused, because that ``send`` needs
+    an instance, so the class was most likely passed without being instantiated.
     """
-    # isinstance(sink, MarkerSink) would accept such a class, and from Python
+    # isinstance(sink, MarkerSink) would accept every class, and from Python
     # 3.12 it refuses an object that provides send through __getattr__, such as
     # a wrapper that forwards to another sink.
-    if isinstance(sink, type) or not callable(getattr(sink, "send", None)):
+    if not callable(getattr(sink, "send", None)):
         raise TypeError(f"{name} must be a marker sink with a send method, got {sink!r}")
+    if isinstance(sink, type) and not isinstance(
+        inspect.getattr_static(sink, "send", None), (staticmethod, classmethod)
+    ):
+        raise TypeError(
+            f"{name} must be a marker sink, got the class {sink.__qualname__}, "
+            "whose send method needs an instance"
+        )
 
 
 class NullMarkerSink:
@@ -176,8 +185,8 @@ class MultiMarkerSink:
     ``MultiMarkerSink(EyeLinkMarkerSink(tracker), LSLMarkerSink())``. The sinks
     are called one after another, so each later sink receives the marker
     slightly later. Put the stream whose timing matters most first. Anything
-    without a ``send`` method, such as a sink class that was never instantiated,
-    raises ``TypeError`` here, before a session starts.
+    without a ``send`` method, and a sink class whose ``send`` needs an
+    instance, raises ``TypeError`` here, before a session starts.
     """
 
     def __init__(self, *sinks: MarkerSink) -> None:
