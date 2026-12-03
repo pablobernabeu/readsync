@@ -587,3 +587,31 @@ def test_a_layout_that_is_falsy_is_used_as_given(tmp_path: Path) -> None:
         layout=layout,
     )
     assert session.layout is layout
+
+
+def test_a_marker_sink_without_send_is_refused_before_the_tracker_connects(
+    tmp_path: Path,
+) -> None:
+    class _Forwarding:
+        """Forwards every attribute to a sink, as a wrapper might."""
+
+        def __init__(self, sink: NullMarkerSink) -> None:
+            self._sink = sink
+
+        def __getattr__(self, name: str) -> object:
+            return getattr(self._sink, name)
+
+    def session(sink: object) -> ReadingSession:
+        return ReadingSession(
+            participant="p",
+            tracker=_Recorder(),
+            presenter=HeadlessPresenter(),
+            log=EventLog(tmp_path / "s.log", key=new_data_key()),
+            marker_sink=sink,
+        )
+
+    # A name, and a sink class that was never instantiated.
+    for wrong in ("eeg", NullMarkerSink):
+        with pytest.raises(TypeError, match="send"):
+            session(wrong)
+    session(_Forwarding(NullMarkerSink()))

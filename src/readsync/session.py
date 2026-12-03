@@ -181,6 +181,7 @@ class ReadingSession:
         Injected collaborators, so the session is testable without hardware.
     marker_sink:
         Where word, region and passage markers are sent. Defaults to in-memory.
+        An object without a callable ``send`` method raises ``TypeError``.
     layout:
         The fixed-width layout used to compute word interest areas. The presenter
         draws each word at the matching position, so the on-screen geometry and
@@ -205,6 +206,16 @@ class ReadingSession:
         self.presenter = presenter
         self.log = log
         self.marker_sink = marker_sink if marker_sink is not None else NullMarkerSink()
+        # Checked here, so that a wrong sink fails before the participant is
+        # calibrated and not at the first marker. An isinstance check against
+        # MarkerSink would accept a sink class that was never instantiated, and
+        # from Python 3.12 it refuses sinks that provide send through __getattr__.
+        if isinstance(self.marker_sink, type) or not callable(
+            getattr(self.marker_sink, "send", None)
+        ):
+            raise TypeError(
+                f"marker_sink must be a marker sink with a send method, got {self.marker_sink!r}"
+            )
         self.layout = layout if layout is not None else FixedWidthLayout()
         self.offline = offline
         self._last_calibration: str | None = None
