@@ -32,11 +32,13 @@ import string
 import sys
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "src"))
 
-from readsync.text import tokenise  # noqa: E402
+from readsync.stimuli import StimulusItem, StimulusSet  # noqa: E402
+from readsync.text import Passage, tokenise  # noqa: E402
 
 LANG = "en"
 
@@ -117,6 +119,11 @@ LOW_MAX = 3.6   # Zipf at or below this counts as low frequency
 # clearly different in length.
 ZIPF_MATCH = 0.6  # largest allowed Zipf gap within a length pair
 MIN_LEN_DIFF = 3  # smallest allowed letter difference within a length pair
+# Matching each pair within ZIPF_MATCH still lets one condition be the more
+# frequent in most pairs, so the build also warns when the condition means
+# differ by more than this. On the logarithmic Zipf scale, 0.1 is a frequency
+# ratio of about 1.26.
+MAX_MEAN_ZIPF_GAP = 0.1
 
 WORDFREQ_CITATION = (
     "Frequencies: Speer, R. (2022). rspeer/wordfreq: v3.0 (Version 3.0.2) "
@@ -131,7 +138,7 @@ SUBTLEX_US_CITATION = (
     "SUBTLEX-US, freely available data included in wordfreq: Brysbaert, M., & New, B. "
     "(2009). Moving beyond Kučera and Francis: A critical evaluation of current word "
     "frequency norms and the introduction of a new and improved word frequency "
-    "measure for American English. Behavior Research Methods, 41(4), 977-990. "
+    "measure for American English. Behavior Research Methods, 41(4), 977–990. "
     "https://doi.org/10.3758/BRM.41.4.977"
 )
 OPENSUBTITLES_CREDIT = (
@@ -139,22 +146,21 @@ OPENSUBTITLES_CREDIT = (
     "OpenSubtitles project, http://www.opensubtitles.org/"
 )
 SUBTLEX_CITATION = (
-    "Frequencies: SUBTLEX-UK (van Heuven, Mandera, Keuleers & Brysbaert, 2014), "
-    "from a locally supplied export."
+    "Frequencies: SUBTLEX-UK (van Heuven et al., 2014), from a locally supplied export."
 )
 CITATION = [
     WORDFREQ_CITATION,
     "Zipf scale and SUBTLEX-UK, freely available data: van Heuven, W. J. B., "
     "Mandera, P., Keuleers, E., & Brysbaert, M. "
     "(2014). SUBTLEX-UK: A new and improved word frequency database for British "
-    "English. Quarterly Journal of Experimental Psychology, 67(6), 1176-1190. "
+    "English. Quarterly Journal of Experimental Psychology, 67(6), 1176–1190. "
     "https://doi.org/10.1080/17470218.2013.850521",
     "Frequency and length effects in reading: Rayner, K. (1998). Eye movements in "
     "reading and information processing: 20 years of research. Psychological "
-    "Bulletin, 124(3), 372-422. https://doi.org/10.1037/0033-2909.124.3.372",
+    "Bulletin, 124(3), 372–422. https://doi.org/10.1037/0033-2909.124.3.372",
     "Frequency effect, updated review: Brysbaert, M., Mandera, P., & Keuleers, E. "
     "(2018). The word frequency effect in word processing: An updated review. "
-    "Current Directions in Psychological Science, 27(1), 45-50. "
+    "Current Directions in Psychological Science, 27(1), 45–50. "
     "https://doi.org/10.1177/0963721417727521",
 ]
 
@@ -210,9 +216,13 @@ PAIRS = [
      "lo": "They walked past the old priory on their way home."},
 ]
 
-# Matched frame pairs for the word-length manipulation. Each frame is identical
-# except for the target word, which is short in one and long in the other while
-# their frequencies stay close, so word length is the property deliberately varied.
+# Matched frame pairs for the word-length manipulation. The two members of each
+# pair are the same sentence with a different target word, short in one and long
+# in the other, so word length is the property deliberately varied. The targets'
+# frequencies stay close within each pair, and the two conditions have similar
+# mean frequencies across pairs. Presentation lists alternate the conditions over
+# the pairs in this order, and each participant reads one list, so the pairs are
+# ordered to keep the conditions' mean frequencies close within each list too.
 LENGTH_PAIRS = [
     {"pair": "L01",
      "short": "He wanted a good job after leaving the school.",
@@ -223,36 +233,36 @@ LENGTH_PAIRS = [
     {"pair": "L03",
      "short": "She left the box beside the heavy front door.",
      "long": "She left the package beside the heavy front door."},
-    {"pair": "L04",
-     "short": "The police stopped the van near the stone bridge.",
-     "long": "The police stopped the vehicle near the stone bridge."},
-    {"pair": "L05",
-     "short": "They decided to fix the roof early last spring.",
-     "long": "They decided to repair the roof early last spring."},
     {"pair": "L06",
      "short": "She phoned her dad before the long drive home.",
      "long": "She phoned her father before the long drive home."},
-    {"pair": "L07",
-     "short": "They booked a long trip to the rocky coast.",
-     "long": "They booked a long journey to the rocky coast."},
-    {"pair": "L08",
-     "short": "The teacher set a hard task for the class.",
-     "long": "The teacher set a hard assignment for the class."},
+    {"pair": "L04",
+     "short": "The police stopped the van near the stone bridge.",
+     "long": "The police stopped the vehicle near the stone bridge."},
     {"pair": "L09",
-     "short": "They agreed on a clear plan for the year.",
-     "long": "They agreed on a clear strategy for the year."},
+     "short": "They measured the gap between the two old posts.",
+     "long": "They measured the distance between the two old posts."},
+    {"pair": "L05",
+     "short": "They decided to fix the roof early last spring.",
+     "long": "They decided to repair the roof early last spring."},
     {"pair": "L10",
      "short": "He carried the tool across the busy yard.",
      "long": "He carried the equipment across the busy yard."},
+    {"pair": "L07",
+     "short": "They booked a long trip to the rocky coast.",
+     "long": "They booked a long journey to the rocky coast."},
     {"pair": "L11",
      "short": "She spoke to the boss about the new rules.",
      "long": "She spoke to the manager about the new rules."},
-    {"pair": "L12",
-     "short": "He opened a small bar near the train station.",
-     "long": "He opened a small restaurant near the train station."},
+    {"pair": "L08",
+     "short": "The family left the pet with a neighbour on Monday.",
+     "long": "The family left the animal with a neighbour on Monday."},
     {"pair": "L13",
      "short": "She asked for help with the heavy wooden crates.",
      "long": "She asked for support with the heavy wooden crates."},
+    {"pair": "L12",
+     "short": "He opened a small bar near the train station.",
+     "long": "He opened a small restaurant near the train station."},
     {"pair": "L14",
      "short": "They had a long chat about the summer holidays.",
      "long": "They had a long conversation about the summer holidays."},
@@ -261,7 +271,7 @@ LENGTH_PAIRS = [
      "long": "They waited outside the theatre before the evening show."},
     {"pair": "L16",
      "short": "She explained the aim of the new research project.",
-     "long": "She explained the objective of the new research project."},
+     "long": "She explained the purpose of the new research project."},
     {"pair": "L17",
      "short": "They painted the house during the warm dry summer.",
      "long": "They painted the building during the warm dry summer."},
@@ -447,8 +457,36 @@ def build_controlled() -> dict[str, object]:
     }
 
 
+def list_means(items: list[dict[str, Any]]) -> list[dict[str, float]]:
+    """The mean target Zipf value of each condition in each presentation list.
+
+    The lists come from StimulusSet.presentation_list, as a session builds
+    them. A list that lacks a condition, as each list does when only one pair
+    is kept, is left out.
+    """
+    stim = StimulusSet(
+        name="", language=LANG, license="", source="", citation=[], design="",
+        items=[
+            StimulusItem(
+                passage=Passage(id=item["id"], text=item["text"]),
+                condition=item["condition"],
+                properties={"pair": item["pair"], "zipf": item["target"]["zipf"]},
+            )
+            for item in items
+        ],
+    )
+    means: list[dict[str, float]] = []
+    for n in range(2):
+        zipfs: dict[str, list[float]] = {}
+        for item in stim.presentation_list(n, seed=0):
+            zipfs.setdefault(str(item.condition), []).append(item.properties["zipf"])
+        if len(zipfs) == 2:
+            means.append({c: sum(v) / len(v) for c, v in zipfs.items()})
+    return means
+
+
 def build_length() -> dict[str, object]:
-    items: list[dict[str, object]] = []
+    items: list[dict[str, Any]] = []
     for pair in LENGTH_PAIRS:
         idx = differing_index(pair["short"], pair["long"])
         short_word = tokenise(pair["short"])[idx].text
@@ -461,7 +499,11 @@ def build_length() -> dict[str, object]:
         if zs is None or zl is None:
             print(f"  drop {pair['pair']}: no frequency for {short_word}={zs} {long_word}={zl}")
             continue
-        if abs(zs - zl) > ZIPF_MATCH:
+        # The Zipf values carry two decimals, so the gap is rounded to two
+        # decimals as well. Float subtraction can put a gap of exactly ZIPF_MATCH
+        # just above that limit, as 4.87 - 4.27 gives 0.6000000000000005, and
+        # such a pair meets the criterion.
+        if round(abs(zs - zl), 2) > ZIPF_MATCH:
             print(f"  drop {pair['pair']}: zipf gap {abs(zs - zl):.2f} > {ZIPF_MATCH} "
                   f"({short_word}={zs}/{long_word}={zl})")
             continue
@@ -479,6 +521,31 @@ def build_length() -> dict[str, object]:
                              "layer": "decoding"}],
                 "words": word_frequencies(text),
             })
+    shorts = [t["target"]["zipf"] for t in items if t["condition"] == "short"]
+    longs = [t["target"]["zipf"] for t in items if t["condition"] == "long"]
+    means = ""
+    if shorts:
+        mean_short, mean_long = sum(shorts) / len(shorts), sum(longs) / len(longs)
+        print(f"  mean Zipf: short {mean_short:.2f}, long {mean_long:.2f}")
+        if round(abs(mean_short - mean_long), 2) > MAX_MEAN_ZIPF_GAP:
+            print(f"  warning: the condition means differ by more than {MAX_MEAN_ZIPF_GAP}")
+        means = (
+            " Across pairs, the short and long targets have mean Zipf values of "
+            f"{mean_short:.2f} and {mean_long:.2f}."
+        )
+        # A participant reads one list, so the means must also match within each list.
+        in_lists = list_means(items)
+        for n, mean in enumerate(in_lists):
+            print(f"  list {n} mean Zipf: short {mean['short']:.2f}, long {mean['long']:.2f}")
+            if round(abs(mean["short"] - mean["long"]), 2) > MAX_MEAN_ZIPF_GAP:
+                print(f"  warning: the condition means of list {n} differ by more than "
+                      f"{MAX_MEAN_ZIPF_GAP}")
+        if len(in_lists) == 2:
+            means += (
+                f" In presentation list 0, their means are {in_lists[0]['short']:.2f} and "
+                f"{in_lists[0]['long']:.2f}, and in list 1, {in_lists[1]['short']:.2f} and "
+                f"{in_lists[1]['long']:.2f}."
+            )
     print(f"  kept {len(items) // 2} pairs ({len(items)} items)")
     return {
         "name": "Controlled word-length reading set (English)",
@@ -490,7 +557,7 @@ def build_length() -> dict[str, object]:
                   "same sentence with a different target word, a short word in one member "
                   "and a long word in the other, "
                   f"with Zipf values no more than {ZIPF_MATCH} apart, so word length is the "
-                  "property deliberately varied. Syllable count and morphological "
+                  f"property deliberately varied.{means} Syllable count and morphological "
                   "complexity covary with length, and predictability is not normed.",
         "items": items,
     }

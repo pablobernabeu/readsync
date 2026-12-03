@@ -5,13 +5,13 @@
   "source": "Constructed for readsync. Target and per-word frequencies are Zipf values from the wordfreq package (version 3.1.1), whose data are distributed under CC BY-SA 4.0, so this file is released under CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/). The sentences, passages and questions alone are also released under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).",
   "citation": [
     "Frequencies: Speer, R. (2022). rspeer/wordfreq: v3.0 (Version 3.0.2) [Computer software]. Zenodo. https://doi.org/10.5281/zenodo.7199437",
-    "SUBTLEX-US, freely available data included in wordfreq: Brysbaert, M., & New, B. (2009). Moving beyond Kučera and Francis: A critical evaluation of current word frequency norms and the introduction of a new and improved word frequency measure for American English. Behavior Research Methods, 41(4), 977-990. https://doi.org/10.3758/BRM.41.4.977",
+    "SUBTLEX-US, freely available data included in wordfreq: Brysbaert, M., & New, B. (2009). Moving beyond Kučera and Francis: A critical evaluation of current word frequency norms and the introduction of a new and improved word frequency measure for American English. Behavior Research Methods, 41(4), 977–990. https://doi.org/10.3758/BRM.41.4.977",
     "Subtitle data included in wordfreq: OPUS OpenSubtitles 2018, from the OpenSubtitles project, http://www.opensubtitles.org/",
-    "Zipf scale and SUBTLEX-UK, freely available data: van Heuven, W. J. B., Mandera, P., Keuleers, E., & Brysbaert, M. (2014). SUBTLEX-UK: A new and improved word frequency database for British English. Quarterly Journal of Experimental Psychology, 67(6), 1176-1190. https://doi.org/10.1080/17470218.2013.850521",
-    "Frequency and length effects in reading: Rayner, K. (1998). Eye movements in reading and information processing: 20 years of research. Psychological Bulletin, 124(3), 372-422. https://doi.org/10.1037/0033-2909.124.3.372",
-    "Frequency effect, updated review: Brysbaert, M., Mandera, P., & Keuleers, E. (2018). The word frequency effect in word processing: An updated review. Current Directions in Psychological Science, 27(1), 45-50. https://doi.org/10.1177/0963721417727521"
+    "Zipf scale and SUBTLEX-UK, freely available data: van Heuven, W. J. B., Mandera, P., Keuleers, E., & Brysbaert, M. (2014). SUBTLEX-UK: A new and improved word frequency database for British English. Quarterly Journal of Experimental Psychology, 67(6), 1176–1190. https://doi.org/10.1080/17470218.2013.850521",
+    "Frequency and length effects in reading: Rayner, K. (1998). Eye movements in reading and information processing: 20 years of research. Psychological Bulletin, 124(3), 372–422. https://doi.org/10.1037/0033-2909.124.3.372",
+    "Frequency effect, updated review: Brysbaert, M., Mandera, P., & Keuleers, E. (2018). The word frequency effect in word processing: An updated review. Current Directions in Psychological Science, 27(1), 45–50. https://doi.org/10.1177/0963721417727521"
   ],
-  "design": "The items form matched pairs. The two members of each pair are the same sentence with a different target word, a short word in one member and a long word in the other, with Zipf values no more than 0.6 apart, so word length is the property deliberately varied. Syllable count and morphological complexity covary with length, and predictability is not normed.",
+  "design": "The items form matched pairs. The two members of each pair are the same sentence with a different target word, a short word in one member and a long word in the other, with Zipf values no more than 0.6 apart, so word length is the property deliberately varied. Across pairs, the short and long targets have mean Zipf values of 4.88 and 4.85. In presentation list 0, their means are 4.76 and 4.74, and in list 1, 4.99 and 4.97. Syllable count and morphological complexity covary with length, and predictability is not normed.",
   "items": [
     {
       "id": "L01s",
@@ -416,6 +416,140 @@
       ]
     },
     {
+      "id": "L06s",
+      "text": "She phoned her dad before the long drive home.",
+      "condition": "short",
+      "pair": "L06",
+      "target": {
+        "word_index": 3,
+        "word": "dad",
+        "zipf": 4.95,
+        "length": 3
+      },
+      "regions": [
+        {
+          "id": "target",
+          "start": 3,
+          "end": 4,
+          "layer": "decoding"
+        }
+      ],
+      "words": [
+        {
+          "index": 0,
+          "text": "She",
+          "zipf": 6.26
+        },
+        {
+          "index": 1,
+          "text": "phoned",
+          "zipf": 3.28
+        },
+        {
+          "index": 2,
+          "text": "her",
+          "zipf": 6.3
+        },
+        {
+          "index": 3,
+          "text": "dad",
+          "zipf": 4.95
+        },
+        {
+          "index": 4,
+          "text": "before",
+          "zipf": 5.93
+        },
+        {
+          "index": 5,
+          "text": "the",
+          "zipf": 7.73
+        },
+        {
+          "index": 6,
+          "text": "long",
+          "zipf": 5.81
+        },
+        {
+          "index": 7,
+          "text": "drive",
+          "zipf": 5.13
+        },
+        {
+          "index": 8,
+          "text": "home.",
+          "zipf": 5.81
+        }
+      ]
+    },
+    {
+      "id": "L06l",
+      "text": "She phoned her father before the long drive home.",
+      "condition": "long",
+      "pair": "L06",
+      "target": {
+        "word_index": 3,
+        "word": "father",
+        "zipf": 5.26,
+        "length": 6
+      },
+      "regions": [
+        {
+          "id": "target",
+          "start": 3,
+          "end": 4,
+          "layer": "decoding"
+        }
+      ],
+      "words": [
+        {
+          "index": 0,
+          "text": "She",
+          "zipf": 6.26
+        },
+        {
+          "index": 1,
+          "text": "phoned",
+          "zipf": 3.28
+        },
+        {
+          "index": 2,
+          "text": "her",
+          "zipf": 6.3
+        },
+        {
+          "index": 3,
+          "text": "father",
+          "zipf": 5.26
+        },
+        {
+          "index": 4,
+          "text": "before",
+          "zipf": 5.93
+        },
+        {
+          "index": 5,
+          "text": "the",
+          "zipf": 7.73
+        },
+        {
+          "index": 6,
+          "text": "long",
+          "zipf": 5.81
+        },
+        {
+          "index": 7,
+          "text": "drive",
+          "zipf": 5.13
+        },
+        {
+          "index": 8,
+          "text": "home.",
+          "zipf": 5.81
+        }
+      ]
+    },
+    {
       "id": "L04s",
       "text": "The police stopped the van near the stone bridge.",
       "condition": "short",
@@ -546,6 +680,140 @@
           "index": 8,
           "text": "bridge.",
           "zipf": 4.77
+        }
+      ]
+    },
+    {
+      "id": "L09s",
+      "text": "They measured the gap between the two old posts.",
+      "condition": "short",
+      "pair": "L09",
+      "target": {
+        "word_index": 3,
+        "word": "gap",
+        "zipf": 4.47,
+        "length": 3
+      },
+      "regions": [
+        {
+          "id": "target",
+          "start": 3,
+          "end": 4,
+          "layer": "decoding"
+        }
+      ],
+      "words": [
+        {
+          "index": 0,
+          "text": "They",
+          "zipf": 6.5
+        },
+        {
+          "index": 1,
+          "text": "measured",
+          "zipf": 4.25
+        },
+        {
+          "index": 2,
+          "text": "the",
+          "zipf": 7.73
+        },
+        {
+          "index": 3,
+          "text": "gap",
+          "zipf": 4.47
+        },
+        {
+          "index": 4,
+          "text": "between",
+          "zipf": 5.77
+        },
+        {
+          "index": 5,
+          "text": "the",
+          "zipf": 7.73
+        },
+        {
+          "index": 6,
+          "text": "two",
+          "zipf": 6.1
+        },
+        {
+          "index": 7,
+          "text": "old",
+          "zipf": 5.75
+        },
+        {
+          "index": 8,
+          "text": "posts.",
+          "zipf": 4.65
+        }
+      ]
+    },
+    {
+      "id": "L09l",
+      "text": "They measured the distance between the two old posts.",
+      "condition": "long",
+      "pair": "L09",
+      "target": {
+        "word_index": 3,
+        "word": "distance",
+        "zipf": 4.85,
+        "length": 8
+      },
+      "regions": [
+        {
+          "id": "target",
+          "start": 3,
+          "end": 4,
+          "layer": "decoding"
+        }
+      ],
+      "words": [
+        {
+          "index": 0,
+          "text": "They",
+          "zipf": 6.5
+        },
+        {
+          "index": 1,
+          "text": "measured",
+          "zipf": 4.25
+        },
+        {
+          "index": 2,
+          "text": "the",
+          "zipf": 7.73
+        },
+        {
+          "index": 3,
+          "text": "distance",
+          "zipf": 4.85
+        },
+        {
+          "index": 4,
+          "text": "between",
+          "zipf": 5.77
+        },
+        {
+          "index": 5,
+          "text": "the",
+          "zipf": 7.73
+        },
+        {
+          "index": 6,
+          "text": "two",
+          "zipf": 6.1
+        },
+        {
+          "index": 7,
+          "text": "old",
+          "zipf": 5.75
+        },
+        {
+          "index": 8,
+          "text": "posts.",
+          "zipf": 4.65
         }
       ]
     },
@@ -684,15 +952,15 @@
       ]
     },
     {
-      "id": "L06s",
-      "text": "She phoned her dad before the long drive home.",
+      "id": "L10s",
+      "text": "He carried the tool across the busy yard.",
       "condition": "short",
-      "pair": "L06",
+      "pair": "L10",
       "target": {
         "word_index": 3,
-        "word": "dad",
-        "zipf": 4.95,
-        "length": 3
+        "word": "tool",
+        "zipf": 4.56,
+        "length": 4
       },
       "regions": [
         {
@@ -705,28 +973,28 @@
       "words": [
         {
           "index": 0,
-          "text": "She",
-          "zipf": 6.26
+          "text": "He",
+          "zipf": 6.69
         },
         {
           "index": 1,
-          "text": "phoned",
-          "zipf": 3.28
+          "text": "carried",
+          "zipf": 4.77
         },
         {
           "index": 2,
-          "text": "her",
-          "zipf": 6.3
+          "text": "the",
+          "zipf": 7.73
         },
         {
           "index": 3,
-          "text": "dad",
-          "zipf": 4.95
+          "text": "tool",
+          "zipf": 4.56
         },
         {
           "index": 4,
-          "text": "before",
-          "zipf": 5.93
+          "text": "across",
+          "zipf": 5.25
         },
         {
           "index": 5,
@@ -735,31 +1003,26 @@
         },
         {
           "index": 6,
-          "text": "long",
-          "zipf": 5.81
+          "text": "busy",
+          "zipf": 4.75
         },
         {
           "index": 7,
-          "text": "drive",
-          "zipf": 5.13
-        },
-        {
-          "index": 8,
-          "text": "home.",
-          "zipf": 5.81
+          "text": "yard.",
+          "zipf": 4.57
         }
       ]
     },
     {
-      "id": "L06l",
-      "text": "She phoned her father before the long drive home.",
+      "id": "L10l",
+      "text": "He carried the equipment across the busy yard.",
       "condition": "long",
-      "pair": "L06",
+      "pair": "L10",
       "target": {
         "word_index": 3,
-        "word": "father",
-        "zipf": 5.26,
-        "length": 6
+        "word": "equipment",
+        "zipf": 4.88,
+        "length": 9
       },
       "regions": [
         {
@@ -772,28 +1035,28 @@
       "words": [
         {
           "index": 0,
-          "text": "She",
-          "zipf": 6.26
+          "text": "He",
+          "zipf": 6.69
         },
         {
           "index": 1,
-          "text": "phoned",
-          "zipf": 3.28
+          "text": "carried",
+          "zipf": 4.77
         },
         {
           "index": 2,
-          "text": "her",
-          "zipf": 6.3
+          "text": "the",
+          "zipf": 7.73
         },
         {
           "index": 3,
-          "text": "father",
-          "zipf": 5.26
+          "text": "equipment",
+          "zipf": 4.88
         },
         {
           "index": 4,
-          "text": "before",
-          "zipf": 5.93
+          "text": "across",
+          "zipf": 5.25
         },
         {
           "index": 5,
@@ -802,18 +1065,13 @@
         },
         {
           "index": 6,
-          "text": "long",
-          "zipf": 5.81
+          "text": "busy",
+          "zipf": 4.75
         },
         {
           "index": 7,
-          "text": "drive",
-          "zipf": 5.13
-        },
-        {
-          "index": 8,
-          "text": "home.",
-          "zipf": 5.81
+          "text": "yard.",
+          "zipf": 4.57
         }
       ]
     },
@@ -952,398 +1210,6 @@
       ]
     },
     {
-      "id": "L08s",
-      "text": "The teacher set a hard task for the class.",
-      "condition": "short",
-      "pair": "L08",
-      "target": {
-        "word_index": 5,
-        "word": "task",
-        "zipf": 4.65,
-        "length": 4
-      },
-      "regions": [
-        {
-          "id": "target",
-          "start": 5,
-          "end": 6,
-          "layer": "decoding"
-        }
-      ],
-      "words": [
-        {
-          "index": 0,
-          "text": "The",
-          "zipf": 7.73
-        },
-        {
-          "index": 1,
-          "text": "teacher",
-          "zipf": 4.88
-        },
-        {
-          "index": 2,
-          "text": "set",
-          "zipf": 5.59
-        },
-        {
-          "index": 3,
-          "text": "a",
-          "zipf": 7.36
-        },
-        {
-          "index": 4,
-          "text": "hard",
-          "zipf": 5.53
-        },
-        {
-          "index": 5,
-          "text": "task",
-          "zipf": 4.65
-        },
-        {
-          "index": 6,
-          "text": "for",
-          "zipf": 7.01
-        },
-        {
-          "index": 7,
-          "text": "the",
-          "zipf": 7.73
-        },
-        {
-          "index": 8,
-          "text": "class.",
-          "zipf": 5.36
-        }
-      ]
-    },
-    {
-      "id": "L08l",
-      "text": "The teacher set a hard assignment for the class.",
-      "condition": "long",
-      "pair": "L08",
-      "target": {
-        "word_index": 5,
-        "word": "assignment",
-        "zipf": 4.18,
-        "length": 10
-      },
-      "regions": [
-        {
-          "id": "target",
-          "start": 5,
-          "end": 6,
-          "layer": "decoding"
-        }
-      ],
-      "words": [
-        {
-          "index": 0,
-          "text": "The",
-          "zipf": 7.73
-        },
-        {
-          "index": 1,
-          "text": "teacher",
-          "zipf": 4.88
-        },
-        {
-          "index": 2,
-          "text": "set",
-          "zipf": 5.59
-        },
-        {
-          "index": 3,
-          "text": "a",
-          "zipf": 7.36
-        },
-        {
-          "index": 4,
-          "text": "hard",
-          "zipf": 5.53
-        },
-        {
-          "index": 5,
-          "text": "assignment",
-          "zipf": 4.18
-        },
-        {
-          "index": 6,
-          "text": "for",
-          "zipf": 7.01
-        },
-        {
-          "index": 7,
-          "text": "the",
-          "zipf": 7.73
-        },
-        {
-          "index": 8,
-          "text": "class.",
-          "zipf": 5.36
-        }
-      ]
-    },
-    {
-      "id": "L09s",
-      "text": "They agreed on a clear plan for the year.",
-      "condition": "short",
-      "pair": "L09",
-      "target": {
-        "word_index": 5,
-        "word": "plan",
-        "zipf": 5.29,
-        "length": 4
-      },
-      "regions": [
-        {
-          "id": "target",
-          "start": 5,
-          "end": 6,
-          "layer": "decoding"
-        }
-      ],
-      "words": [
-        {
-          "index": 0,
-          "text": "They",
-          "zipf": 6.5
-        },
-        {
-          "index": 1,
-          "text": "agreed",
-          "zipf": 4.84
-        },
-        {
-          "index": 2,
-          "text": "on",
-          "zipf": 6.91
-        },
-        {
-          "index": 3,
-          "text": "a",
-          "zipf": 7.36
-        },
-        {
-          "index": 4,
-          "text": "clear",
-          "zipf": 5.25
-        },
-        {
-          "index": 5,
-          "text": "plan",
-          "zipf": 5.29
-        },
-        {
-          "index": 6,
-          "text": "for",
-          "zipf": 7.01
-        },
-        {
-          "index": 7,
-          "text": "the",
-          "zipf": 7.73
-        },
-        {
-          "index": 8,
-          "text": "year.",
-          "zipf": 5.96
-        }
-      ]
-    },
-    {
-      "id": "L09l",
-      "text": "They agreed on a clear strategy for the year.",
-      "condition": "long",
-      "pair": "L09",
-      "target": {
-        "word_index": 5,
-        "word": "strategy",
-        "zipf": 4.74,
-        "length": 8
-      },
-      "regions": [
-        {
-          "id": "target",
-          "start": 5,
-          "end": 6,
-          "layer": "decoding"
-        }
-      ],
-      "words": [
-        {
-          "index": 0,
-          "text": "They",
-          "zipf": 6.5
-        },
-        {
-          "index": 1,
-          "text": "agreed",
-          "zipf": 4.84
-        },
-        {
-          "index": 2,
-          "text": "on",
-          "zipf": 6.91
-        },
-        {
-          "index": 3,
-          "text": "a",
-          "zipf": 7.36
-        },
-        {
-          "index": 4,
-          "text": "clear",
-          "zipf": 5.25
-        },
-        {
-          "index": 5,
-          "text": "strategy",
-          "zipf": 4.74
-        },
-        {
-          "index": 6,
-          "text": "for",
-          "zipf": 7.01
-        },
-        {
-          "index": 7,
-          "text": "the",
-          "zipf": 7.73
-        },
-        {
-          "index": 8,
-          "text": "year.",
-          "zipf": 5.96
-        }
-      ]
-    },
-    {
-      "id": "L10s",
-      "text": "He carried the tool across the busy yard.",
-      "condition": "short",
-      "pair": "L10",
-      "target": {
-        "word_index": 3,
-        "word": "tool",
-        "zipf": 4.56,
-        "length": 4
-      },
-      "regions": [
-        {
-          "id": "target",
-          "start": 3,
-          "end": 4,
-          "layer": "decoding"
-        }
-      ],
-      "words": [
-        {
-          "index": 0,
-          "text": "He",
-          "zipf": 6.69
-        },
-        {
-          "index": 1,
-          "text": "carried",
-          "zipf": 4.77
-        },
-        {
-          "index": 2,
-          "text": "the",
-          "zipf": 7.73
-        },
-        {
-          "index": 3,
-          "text": "tool",
-          "zipf": 4.56
-        },
-        {
-          "index": 4,
-          "text": "across",
-          "zipf": 5.25
-        },
-        {
-          "index": 5,
-          "text": "the",
-          "zipf": 7.73
-        },
-        {
-          "index": 6,
-          "text": "busy",
-          "zipf": 4.75
-        },
-        {
-          "index": 7,
-          "text": "yard.",
-          "zipf": 4.57
-        }
-      ]
-    },
-    {
-      "id": "L10l",
-      "text": "He carried the equipment across the busy yard.",
-      "condition": "long",
-      "pair": "L10",
-      "target": {
-        "word_index": 3,
-        "word": "equipment",
-        "zipf": 4.88,
-        "length": 9
-      },
-      "regions": [
-        {
-          "id": "target",
-          "start": 3,
-          "end": 4,
-          "layer": "decoding"
-        }
-      ],
-      "words": [
-        {
-          "index": 0,
-          "text": "He",
-          "zipf": 6.69
-        },
-        {
-          "index": 1,
-          "text": "carried",
-          "zipf": 4.77
-        },
-        {
-          "index": 2,
-          "text": "the",
-          "zipf": 7.73
-        },
-        {
-          "index": 3,
-          "text": "equipment",
-          "zipf": 4.88
-        },
-        {
-          "index": 4,
-          "text": "across",
-          "zipf": 5.25
-        },
-        {
-          "index": 5,
-          "text": "the",
-          "zipf": 7.73
-        },
-        {
-          "index": 6,
-          "text": "busy",
-          "zipf": 4.75
-        },
-        {
-          "index": 7,
-          "text": "yard.",
-          "zipf": 4.57
-        }
-      ]
-    },
-    {
       "id": "L11s",
       "text": "She spoke to the boss about the new rules.",
       "condition": "short",
@@ -1478,14 +1344,14 @@
       ]
     },
     {
-      "id": "L12s",
-      "text": "He opened a small bar near the train station.",
+      "id": "L08s",
+      "text": "The family left the pet with a neighbour on Monday.",
       "condition": "short",
-      "pair": "L12",
+      "pair": "L08",
       "target": {
         "word_index": 4,
-        "word": "bar",
-        "zipf": 4.94,
+        "word": "pet",
+        "zipf": 4.45,
         "length": 3
       },
       "regions": [
@@ -1499,61 +1365,66 @@
       "words": [
         {
           "index": 0,
-          "text": "He",
-          "zipf": 6.69
+          "text": "The",
+          "zipf": 7.73
         },
         {
           "index": 1,
-          "text": "opened",
-          "zipf": 4.85
+          "text": "family",
+          "zipf": 5.66
         },
         {
           "index": 2,
-          "text": "a",
-          "zipf": 7.36
+          "text": "left",
+          "zipf": 5.62
         },
         {
           "index": 3,
-          "text": "small",
-          "zipf": 5.51
-        },
-        {
-          "index": 4,
-          "text": "bar",
-          "zipf": 4.94
-        },
-        {
-          "index": 5,
-          "text": "near",
-          "zipf": 5.29
-        },
-        {
-          "index": 6,
           "text": "the",
           "zipf": 7.73
         },
         {
+          "index": 4,
+          "text": "pet",
+          "zipf": 4.45
+        },
+        {
+          "index": 5,
+          "text": "with",
+          "zipf": 6.85
+        },
+        {
+          "index": 6,
+          "text": "a",
+          "zipf": 7.36
+        },
+        {
           "index": 7,
-          "text": "train",
-          "zipf": 4.96
+          "text": "neighbour",
+          "zipf": 3.69
         },
         {
           "index": 8,
-          "text": "station.",
-          "zipf": 5.01
+          "text": "on",
+          "zipf": 6.91
+        },
+        {
+          "index": 9,
+          "text": "Monday.",
+          "zipf": 4.8
         }
       ]
     },
     {
-      "id": "L12l",
-      "text": "He opened a small restaurant near the train station.",
+      "id": "L08l",
+      "text": "The family left the animal with a neighbour on Monday.",
       "condition": "long",
-      "pair": "L12",
+      "pair": "L08",
       "target": {
         "word_index": 4,
-        "word": "restaurant",
-        "zipf": 4.68,
-        "length": 10
+        "word": "animal",
+        "zipf": 4.81,
+        "length": 6
       },
       "regions": [
         {
@@ -1566,48 +1437,53 @@
       "words": [
         {
           "index": 0,
-          "text": "He",
-          "zipf": 6.69
+          "text": "The",
+          "zipf": 7.73
         },
         {
           "index": 1,
-          "text": "opened",
-          "zipf": 4.85
+          "text": "family",
+          "zipf": 5.66
         },
         {
           "index": 2,
-          "text": "a",
-          "zipf": 7.36
+          "text": "left",
+          "zipf": 5.62
         },
         {
           "index": 3,
-          "text": "small",
-          "zipf": 5.51
-        },
-        {
-          "index": 4,
-          "text": "restaurant",
-          "zipf": 4.68
-        },
-        {
-          "index": 5,
-          "text": "near",
-          "zipf": 5.29
-        },
-        {
-          "index": 6,
           "text": "the",
           "zipf": 7.73
         },
         {
+          "index": 4,
+          "text": "animal",
+          "zipf": 4.81
+        },
+        {
+          "index": 5,
+          "text": "with",
+          "zipf": 6.85
+        },
+        {
+          "index": 6,
+          "text": "a",
+          "zipf": 7.36
+        },
+        {
           "index": 7,
-          "text": "train",
-          "zipf": 4.96
+          "text": "neighbour",
+          "zipf": 3.69
         },
         {
           "index": 8,
-          "text": "station.",
-          "zipf": 5.01
+          "text": "on",
+          "zipf": 6.91
+        },
+        {
+          "index": 9,
+          "text": "Monday.",
+          "zipf": 4.8
         }
       ]
     },
@@ -1742,6 +1618,140 @@
           "index": 8,
           "text": "crates.",
           "zipf": 3.28
+        }
+      ]
+    },
+    {
+      "id": "L12s",
+      "text": "He opened a small bar near the train station.",
+      "condition": "short",
+      "pair": "L12",
+      "target": {
+        "word_index": 4,
+        "word": "bar",
+        "zipf": 4.94,
+        "length": 3
+      },
+      "regions": [
+        {
+          "id": "target",
+          "start": 4,
+          "end": 5,
+          "layer": "decoding"
+        }
+      ],
+      "words": [
+        {
+          "index": 0,
+          "text": "He",
+          "zipf": 6.69
+        },
+        {
+          "index": 1,
+          "text": "opened",
+          "zipf": 4.85
+        },
+        {
+          "index": 2,
+          "text": "a",
+          "zipf": 7.36
+        },
+        {
+          "index": 3,
+          "text": "small",
+          "zipf": 5.51
+        },
+        {
+          "index": 4,
+          "text": "bar",
+          "zipf": 4.94
+        },
+        {
+          "index": 5,
+          "text": "near",
+          "zipf": 5.29
+        },
+        {
+          "index": 6,
+          "text": "the",
+          "zipf": 7.73
+        },
+        {
+          "index": 7,
+          "text": "train",
+          "zipf": 4.96
+        },
+        {
+          "index": 8,
+          "text": "station.",
+          "zipf": 5.01
+        }
+      ]
+    },
+    {
+      "id": "L12l",
+      "text": "He opened a small restaurant near the train station.",
+      "condition": "long",
+      "pair": "L12",
+      "target": {
+        "word_index": 4,
+        "word": "restaurant",
+        "zipf": 4.68,
+        "length": 10
+      },
+      "regions": [
+        {
+          "id": "target",
+          "start": 4,
+          "end": 5,
+          "layer": "decoding"
+        }
+      ],
+      "words": [
+        {
+          "index": 0,
+          "text": "He",
+          "zipf": 6.69
+        },
+        {
+          "index": 1,
+          "text": "opened",
+          "zipf": 4.85
+        },
+        {
+          "index": 2,
+          "text": "a",
+          "zipf": 7.36
+        },
+        {
+          "index": 3,
+          "text": "small",
+          "zipf": 5.51
+        },
+        {
+          "index": 4,
+          "text": "restaurant",
+          "zipf": 4.68
+        },
+        {
+          "index": 5,
+          "text": "near",
+          "zipf": 5.29
+        },
+        {
+          "index": 6,
+          "text": "the",
+          "zipf": 7.73
+        },
+        {
+          "index": 7,
+          "text": "train",
+          "zipf": 4.96
+        },
+        {
+          "index": 8,
+          "text": "station.",
+          "zipf": 5.01
         }
       ]
     },
@@ -2082,14 +2092,14 @@
     },
     {
       "id": "L16l",
-      "text": "She explained the objective of the new research project.",
+      "text": "She explained the purpose of the new research project.",
       "condition": "long",
       "pair": "L16",
       "target": {
         "word_index": 3,
-        "word": "objective",
-        "zipf": 4.36,
-        "length": 9
+        "word": "purpose",
+        "zipf": 4.88,
+        "length": 7
       },
       "regions": [
         {
@@ -2117,8 +2127,8 @@
         },
         {
           "index": 3,
-          "text": "objective",
-          "zipf": 4.36
+          "text": "purpose",
+          "zipf": 4.88
         },
         {
           "index": 4,

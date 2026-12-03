@@ -4,13 +4,18 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import string
+import unicodedata
+import warnings
+from collections import Counter
 from pathlib import Path
 from types import ModuleType
 
 import pytest
 
-from readsync.stimuli import StimulusItem, load_passages, load_stimulus_set
+from readsync.stimuli import StimulusItem, StimulusSet, load_passages, load_stimulus_set
+from readsync.text import FixedWidthLayout, Passage, interest_areas
 
 _STIMULI = Path(__file__).resolve().parent.parent / "stimuli"
 _CONTROLLED = _STIMULI / "controlled_freq_en.json"
@@ -100,9 +105,27 @@ def test_length_set_is_a_clean_length_manipulation() -> None:
         by_pair.setdefault(str(item.properties["pair"]), {})[item.condition] = item
     for cells in by_pair.values():
         short, long = cells["short"], cells["long"]
-        # Length differs by at least three letters; frequency stays matched.
+        # Length differs by at least three letters, and frequency stays within
+        # 0.6 in each pair.
         assert long.properties["length"] - short.properties["length"] >= 3
         assert abs(short.properties["zipf"] - long.properties["zipf"]) <= 0.6
+    # Frequency is also matched on average, so it cannot stand in for length.
+    gaps = [
+        cells["short"].properties["zipf"] - cells["long"].properties["zipf"]
+        for cells in by_pair.values()
+    ]
+    assert abs(sum(gaps) / len(gaps)) <= 0.1
+
+
+def test_each_list_of_the_length_set_is_matched_on_mean_frequency() -> None:
+    # A participant reads one list, so the match must hold within each list.
+    stim = load_stimulus_set(_LENGTH)
+    for n in (0, 1):
+        zipfs: dict[str, list[float]] = {}
+        for item in stim.presentation_list(n, seed=0):
+            zipfs.setdefault(str(item.condition), []).append(item.properties["zipf"])
+        means = {c: sum(v) / len(v) for c, v in zipfs.items()}
+        assert abs(means["short"] - means["long"]) <= 0.1
 
 
 def test_naturalistic_set_has_per_word_frequencies_and_questions() -> None:
@@ -146,6 +169,99 @@ def test_no_target_word_recurs_in_another_bundled_item() -> None:
         assert not clashes, f"{word!r} of {item.passage.id} also appears in {clashes}"
 
 
+def _length_build(zipfs: dict[str, float], targets: list[tuple[str, str]]) -> ModuleType:
+    """The build script with a stand-in frequency table and one length pair per
+    pair of target words."""
+    build = _build_script()
+    build._lookup = zipfs.get
+    build.LENGTH_PAIRS = [
+        {"pair": f"T{n}", "short": f"They saw the {short} today.",
+         "long": f"They saw the {long} today."}
+        for n, (short, long) in enumerate(targets, start=1)
+    ]
+    return build
+
+
+def test_the_length_build_keeps_a_pair_exactly_at_the_zipf_limit() -> None:
+    # 4.87 - 4.27 is 0.6000000000000005 in floating point.
+    build = _length_build({"cat": 4.87, "elephant": 4.27}, [("cat", "elephant")])
+    assert [item["id"] for item in build.build_length()["items"]] == ["T1s", "T1l"]
+
+
+def test_the_length_build_drops_a_pair_just_over_the_zipf_limit(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    build = _length_build({"cat": 4.88, "elephant": 4.27}, [("cat", "elephant")])
+    assert build.build_length()["items"] == []
+    assert "drop T1: zipf gap 0.61 > 0.6" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("short", "long", "warns"), [(4.87, 4.77, False), (4.94, 4.80, True), (4.50, 4.90, True)]
+)
+def test_the_length_build_warns_when_the_means_differ_by_more_than_the_limit(
+    capsys: pytest.CaptureFixture[str], short: float, long: float, warns: bool
+) -> None:
+    # In floating point, 4.87 - 4.77 is 0.10000000000000053.
+    zipfs = {"cat": short, "dog": short, "elephant": long, "crocodile": long}
+    _length_build(zipfs, [("cat", "elephant"), ("dog", "crocodile")]).build_length()
+    assert ("warning: the condition means differ" in capsys.readouterr().out) is warns
+
+
+def test_the_bundled_sets_hold_the_build_scripts_frames() -> None:
+    # CI installs no frequency source, so the texts are compared without a rebuild.
+    # The order matters too, because the lists alternate the conditions over it.
+    build = _build_script()
+    for path, frames, keys in (
+        (_LENGTH, build.LENGTH_PAIRS, (("s", "short"), ("l", "long"))),
+        (_CONTROLLED, build.PAIRS, (("h", "hi"), ("l", "lo"))),
+    ):
+        texts = [(item.passage.id, item.passage.text) for item in load_stimulus_set(path).items]
+        assert texts == [(f"{f['pair']}{s}", f[k]) for f in frames for s, k in keys]
+
+
+def test_the_readme_gives_the_means_the_length_build_recorded() -> None:
+    means = re.findall(r"\d\.\d\d and \d\.\d\d", load_stimulus_set(_LENGTH).design)
+    readme = (_STIMULI / "README.md").read_text(encoding="utf-8")
+    assert len(means) == 3
+    assert all(pair in readme for pair in means)
+
+
+def test_the_length_build_reports_and_records_the_condition_means(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    zipfs = {"cat": 5.0, "elephant": 4.6, "dog": 5.0, "crocodile": 4.7}
+    targets = [("cat", "elephant"), ("dog", "crocodile")]
+    design = _length_build(zipfs, targets).build_length()["design"]
+    out = capsys.readouterr().out
+    assert "mean Zipf: short 5.00, long 4.65" in out
+    assert "warning: the condition means differ by more than 0.1" in out
+    assert "the short and long targets have mean Zipf values of 5.00 and 4.65" in design
+
+    zipfs = {"cat": 4.8, "elephant": 4.7, "dog": 4.6, "crocodile": 4.7}
+    _length_build(zipfs, targets).build_length()
+    out = capsys.readouterr().out
+    assert "mean Zipf: short 4.70, long 4.70" in out
+    assert "warning" not in out
+
+
+def test_the_length_build_reports_and_records_the_means_of_each_list(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # The set means match, but list 0 shows the frequent long target and the rare
+    # short one, and list 1 the other two.
+    zipfs = {"cat": 5.0, "elephant": 5.0, "dog": 4.0, "crocodile": 4.0}
+    targets = [("cat", "elephant"), ("dog", "crocodile")]
+    design = _length_build(zipfs, targets).build_length()["design"]
+    out = capsys.readouterr().out
+    assert "warning: the condition means differ" not in out
+    assert "list 0 mean Zipf: short 4.00, long 5.00" in out
+    assert "warning: the condition means of list 0 differ by more than 0.1" in out
+    assert "list 1 mean Zipf: short 5.00, long 4.00" in out
+    assert "warning: the condition means of list 1 differ by more than 0.1" in out
+    assert "In presentation list 0, their means are 4.00 and 5.00, and in list 1, 5.00" in design
+
+
 def test_inflections_cover_regular_and_listed_irregular_forms() -> None:
     build = _build_script()
     assert {"planned", "planning", "plans"} <= build.inflections("plan")
@@ -162,6 +278,141 @@ def test_load_passages_reads_the_annotated_controlled_set() -> None:
     passages = load_passages(_CONTROLLED)
     assert len(passages) == 30
     assert all(p.words for p in passages)
+
+
+def _ids(items: list[StimulusItem]) -> list[str]:
+    return [item.passage.id for item in items]
+
+
+def _set_of(tmp_path: Path, items: list[dict[str, object]]) -> StimulusSet:
+    path = tmp_path / "set.json"
+    path.write_text(json.dumps({"items": items}), encoding="utf-8")
+    return load_stimulus_set(path)
+
+
+@pytest.mark.parametrize("path", [_CONTROLLED, _LENGTH])
+def test_a_presentation_list_shows_one_member_of_each_pair(path: Path) -> None:
+    stim = load_stimulus_set(path)
+    pairs = sorted({str(item.properties["pair"]) for item in stim.items})
+    shown: list[str] = []
+    for list_number in (0, 1):
+        chosen = stim.presentation_list(list_number, seed=1)
+        assert sorted(str(item.properties["pair"]) for item in chosen) == pairs
+        counts = Counter(item.condition for item in chosen)
+        assert len(counts) == 2 and max(counts.values()) - min(counts.values()) <= 1
+        shown += _ids(chosen)
+    # Across the two lists, every item is read once.
+    assert sorted(shown) == sorted(_ids(stim.items))
+
+
+def test_the_seed_fixes_the_order_and_list_numbers_wrap() -> None:
+    stim = load_stimulus_set(_CONTROLLED)
+    first = _ids(stim.presentation_list(0, seed=7))
+    assert _ids(stim.presentation_list(0, seed=7)) == first
+    assert _ids(stim.presentation_list(2, seed=7)) == first
+    assert _ids(stim.presentation_list(0, seed=8)) != first
+    assert sorted(_ids(stim.presentation_list(0, seed=8))) == sorted(first)
+
+
+def test_list_zero_shows_the_members_the_browser_demo_shows() -> None:
+    # web-demo/public/js/stimuli.js shows the high-frequency member of the
+    # first, third, fifth ... pair and the low-frequency member of the others.
+    stim = load_stimulus_set(_CONTROLLED)
+    pairs = list(dict.fromkeys(str(item.properties["pair"]) for item in stim.items))
+    expected = {(pair, "high" if k % 2 == 0 else "low") for k, pair in enumerate(pairs)}
+    chosen = stim.presentation_list(0, seed=0)
+    assert {(str(item.properties["pair"]), item.condition) for item in chosen} == expected
+
+
+def test_unpaired_items_appear_in_every_list(tmp_path: Path) -> None:
+    # The filler's id equals the pair's label, which must not merge them.
+    stim = _set_of(tmp_path, [
+        {"id": "a1", "text": "one", "pair": "a", "condition": "x"},
+        {"id": "a2", "text": "two", "pair": "a", "condition": "y"},
+        {"id": "a", "text": "filler"},
+    ])
+    assert sorted(_ids(stim.presentation_list(0, seed=0))) == ["a", "a1"]
+    assert sorted(_ids(stim.presentation_list(1, seed=0))) == ["a", "a2"]
+
+
+def test_fillers_between_pairs_leave_the_conditions_balanced(tmp_path: Path) -> None:
+    items: list[dict[str, object]] = []
+    for k in range(6):
+        items += [
+            {"id": f"p{k}h", "text": "high", "pair": f"p{k}", "condition": "high"},
+            {"id": f"p{k}l", "text": "low", "pair": f"p{k}", "condition": "low"},
+            {"id": f"f{k}", "text": "filler"},
+        ]
+    stim = _set_of(tmp_path, items)
+    for list_number in (0, 1):
+        counts = Counter(item.condition for item in stim.presentation_list(list_number))
+        assert counts == {"high": 3, "low": 3, None: 6}
+
+
+def test_members_rotate_in_condition_order_whatever_their_file_order(tmp_path: Path) -> None:
+    items: list[dict[str, object]] = []
+    for k in range(4):
+        members: list[dict[str, object]] = [
+            {"id": f"p{k}h", "text": "a", "pair": f"p{k}", "condition": "high"},
+            {"id": f"p{k}l", "text": "b", "pair": f"p{k}", "condition": "low"},
+        ]
+        items += members if k % 2 == 0 else members[::-1]
+    stim = _set_of(tmp_path, items)
+    assert sorted(_ids(stim.presentation_list(0, seed=0))) == ["p0h", "p1l", "p2h", "p3l"]
+    assert sorted(_ids(stim.presentation_list(1, seed=0))) == ["p0l", "p1h", "p2l", "p3h"]
+    # The bundled length set lists the short member of each pair first, and
+    # 'long' sorts before 'short'.
+    length = load_stimulus_set(_LENGTH).presentation_list(0, seed=0)
+    assert Counter(item.condition for item in length) == {"long": 9, "short": 8}
+
+
+def test_pair_members_are_ordered_by_condition_not_by_id(tmp_path: Path) -> None:
+    stim = _set_of(tmp_path, [
+        {"id": "a", "text": "one", "pair": "p", "condition": "y"},
+        {"id": "b", "text": "two", "pair": "p", "condition": "x"},
+    ])
+    assert _ids(stim.presentation_list(0)) == ["b"]
+
+
+def test_a_presentation_list_rotates_three_conditions(tmp_path: Path) -> None:
+    # Each pair lists its members out of condition order, which the rotation must ignore.
+    stim = _set_of(tmp_path, [
+        {"id": f"p{k}{c}", "text": "word", "pair": f"p{k}", "condition": c}
+        for k in range(6) for c in "cab"
+    ])
+    shown: list[str] = []
+    for n in range(3):
+        chosen = stim.presentation_list(n, seed=0)
+        assert Counter(item.condition for item in chosen) == {"a": 2, "b": 2, "c": 2}
+        shown += _ids(chosen)
+    assert sorted(shown) == sorted(_ids(stim.items))
+    # List n takes member (k + n) mod 3 of the k-th pair, its members ordered by condition.
+    assert sorted(_ids(stim.presentation_list(1, seed=0))) == [
+        "p0b", "p1c", "p2a", "p3b", "p4c", "p5a"]
+
+
+def test_an_unseeded_list_is_shuffled_afresh_on_each_call() -> None:
+    # Three shuffles of 15 items all agree with a probability of (1/15!) ** 2.
+    stim = load_stimulus_set(_CONTROLLED)
+    assert len({tuple(_ids(stim.presentation_list(0))) for _ in range(3)}) > 1
+
+
+@pytest.mark.parametrize(
+    ("conditions", "message"),
+    [
+        ([("a", "x"), ("a", "x")], "pair 'a' has two members with the same condition"),
+        ([("a", "x"), ("a", "y"), ("b", "x"), ("b", "z")], "earlier pairs"),
+    ],
+)
+def test_a_presentation_list_refuses_unmatched_pairs(
+    tmp_path: Path, conditions: list[tuple[str, str]], message: str
+) -> None:
+    stim = _set_of(tmp_path, [
+        {"id": f"i{n}", "text": "word", "pair": pair, "condition": condition}
+        for n, (pair, condition) in enumerate(conditions)
+    ])
+    with pytest.raises(ValueError, match=message):
+        stim.presentation_list(0)
 
 
 def _regions_item(**extra: object) -> dict[str, object]:
@@ -187,6 +438,7 @@ def test_regions_and_questions_load_and_validate(tmp_path: Path) -> None:
     item = load_stimulus_set(path).items[0]
     assert [r.id for r in item.regions] == ["target", "control"]
     assert item.regions[0].layer == "decoding"
+    assert item.regions[0].role == "target"
     assert item.regions[1].role == "comparison"
     assert item.questions[0].region == "target"
     assert item.questions[0].answer is True
@@ -300,6 +552,215 @@ def test_the_browser_demo_uses_the_bundled_frequency_set() -> None:
         ([{"id": "a", "text": "one two", "target": {"word_index": "1"}}], "integer"),
         ([{"id": "a", "text": "one two.", "target": {"word_index": 0, "word": "two"}}], "points"),
         ([{"id": "a", "text": "one", "words": [{"index": 3, "zipf": 4.0}]}], "outside"),
+        # Values of the wrong type are refused, where str() and int() converted them.
+        ([{"id": "a", "text": None}], "'text' must be a string that is not blank"),
+        ([{"id": "a", "text": ["one", "two"]}], "'text' must be a string that is not blank"),
+        ([{"id": "a", "text": "   "}], "'text' must be a string that is not blank"),
+        ([{"id": None, "text": "one two"}], "'id' must be a string or an integer"),
+        ([{"id": True, "text": "one two"}], "'id' must be a string or an integer"),
+        (
+            [{"id": "a", "text": "one two",
+              "regions": [{"id": "r", "start": True, "end": 2, "layer": "x"}]}],
+            "region 'r': start must be an integer",
+        ),
+        (
+            [{"id": "a", "text": "one two",
+              "regions": [{"id": "r", "start": 0.9, "end": 2, "layer": "x"}]}],
+            "region 'r': start must be an integer",
+        ),
+        (
+            [{"id": "a", "text": "one two",
+              "regions": [{"id": "r", "start": "0", "end": 2, "layer": "x"}]}],
+            "region 'r': start must be an integer",
+        ),
+        (
+            [{"id": "a", "text": "one two",
+              "regions": [{"id": "r", "start": 0, "end": 2, "layer": None}]}],
+            "region 'r': layer must be a string that is not blank",
+        ),
+        (
+            [{"id": "a", "text": "one two",
+              "regions": [{"id": "r", "start": 0, "end": 2, "layer": "x", "role": None}]}],
+            "region 'r': role must be a string that is not blank",
+        ),
+        (
+            [{"id": "a", "text": "one two",
+              "regions": [{"id": None, "start": 0, "end": 2, "layer": "x"}]}],
+            "region id must be a string or an integer",
+        ),
+        (
+            [{"id": "a", "text": "one two",
+              "regions": [{"id": True, "start": 0, "end": 1, "layer": "x"}]}],
+            "region id must be a string or an integer",
+        ),
+        (
+            [{"id": "a", "text": "one two",
+              "regions": [{"id": "r", "start": 0, "end": 1.9, "layer": "x"}]}],
+            "region 'r': end must be an integer",
+        ),
+        (
+            [{"id": "a", "text": "one two", "target": {"word_index": 0.9}}],
+            "target word_index must be an integer",
+        ),
+        ([{"id": "a", "text": "one two", "words": [{"index": -1, "zipf": 4.0}]}], "outside"),
+        (
+            [{"id": "a", "text": "one two", "words": [{"index": 0.9, "zipf": 4.0}]}],
+            "word frequency index must be an integer",
+        ),
+        (
+            [{"id": "a", "text": "one two",
+              "questions": [{"id": "q", "text": None, "answer": True}]}],
+            "the text of question 1 must be a string that is not blank",
+        ),
+        (
+            [{"id": "a", "text": "one two",
+              "questions": [{"id": None, "text": "Q?", "answer": True}]}],
+            "question id must be a string or an integer",
+        ),
+        (
+            [{"id": "a", "text": "one two",
+              "questions": [{"id": True, "text": "Q?", "answer": True}]}],
+            "question id must be a string or an integer",
+        ),
+        (
+            [{"id": "a", "text": "one two",
+              "questions": [{"id": 1.5, "text": "Q?", "answer": True}]}],
+            "question id must be a string or an integer",
+        ),
+        # Each per-word frequency entry must name its word of the text, once.
+        (
+            [{"id": "a", "text": "one two", "words": [{"index": 0, "text": "two"}]}],
+            "word 0 is 'one' in the text but 'two'",
+        ),
+        (
+            [{"id": "a", "text": "a \u2013 b", "words": [{"index": 1, "text": "\u2014"}]}],
+            "in the text but",
+        ),
+        (
+            [{"id": "a", "text": "one two",
+              "words": [{"index": 1, "zipf": 4.0}, {"index": 1, "zipf": 5.0}]}],
+            "word 1 has more than one frequency entry",
+        ),
+        (
+            [{"id": "a", "text": "one two", "words": [{"text": "two", "zipf": 4.0}]}],
+            "must be an object with an 'index'",
+        ),
+        (
+            [{"id": "a", "text": "one two", "words": ["two"]}],
+            "must be an object with an 'index'",
+        ),
+        ([{"id": "a", "text": "one two", "words": {"1": 4.0}}], "'words' must be a list"),
+        ([{"id": "a", "text": "one", "words": [{"index": 3, "zipf": None}]}], "outside"),
+        (
+            [{"id": "a", "text": "one two", "words": [{"index": 1, "zipf": "4.0"}]}],
+            "Zipf value of word 1 must be a finite number or null",
+        ),
+        (
+            [{"id": "a", "text": "one two", "words": [{"index": 1, "zipf": True}]}],
+            "Zipf value of word 1 must be a finite number or null",
+        ),
+        (
+            [{"id": "a", "text": "one two", "words": [{"index": 1, "zipf": float("nan")}]}],
+            "Zipf value of word 1 must be a finite number or null",
+        ),
+        # A misspelt field or role would otherwise fall back silently on its default.
+        (
+            [{"id": "a", "text": "one two",
+              "regions": [{"id": "r", "start": 0, "end": 1, "layer": "x",
+                           "role": "comparision"}]}],
+            "role must be 'target' or 'comparison', got 'comparision'",
+        ),
+        (
+            [{"id": "a", "text": "one two",
+              "regions": [{"id": "r", "start": 0, "end": 1, "layer": "x", "rol": "comparison"}]}],
+            "unknown field 'rol'; did you mean 'role'",
+        ),
+        (
+            [{"id": "a", "text": "one two",
+              "regions": [{"id": "r", "start": 0, "end": 1, "layer": "x", "colour": "red"}]}],
+            "unknown field 'colour'",
+        ),
+        (
+            [{"id": "a", "text": "one two",
+              "region": [{"id": "r", "start": 0, "end": 1, "layer": "x"}]}],
+            "unknown field 'region'; did you mean 'regions'",
+        ),
+        (
+            [{"id": "a", "text": "one two",
+              "questions": [{"text": "Q?", "answer": True, "knd": "inferential"}]}],
+            "unknown field 'knd'; did you mean 'kind'",
+        ),
+        (
+            [{"id": "a", "text": "one two",
+              "questions": [{"text": "Q?", "answer": True, "hint": "x"}]}],
+            "unknown field 'hint'",
+        ),
+        (
+            [{"id": "a", "text": "one two", "question": "Q1?", "answer": True,
+              "questions": [{"text": "Q2?", "answer": False}]}],
+            "not both",
+        ),
+        ([{"id": "a", "text": "one two", "answer": True}], "'answer' is given without"),
+        (
+            [{"id": "a", "text": "one two", "question_position": "before"}],
+            "no questions to show",
+        ),
+        ([{"id": "a", "text": "one two", "regions": ["r"]}], "each region must be an object"),
+        ([{"id": "a", "text": "one two", "questions": ["Q?"]}], "question 1 must be an object"),
+        (
+            [{"id": "a", "text": "one two", "target": {"word_idx": 1, "word": "two"}}],
+            "target: unknown field 'word_idx'; did you mean 'word_index'",
+        ),
+        (
+            [{"id": "a", "text": "one two", "target": {"word_index": 1, "lenght": 3}}],
+            "target: unknown field 'lenght'; did you mean 'length'",
+        ),
+        (
+            [{"id": "a", "text": "one two", "target": {"word_index": 1, "wrd": "one"}}],
+            "target: unknown field 'wrd'; did you mean 'word'",
+        ),
+        (
+            [{"id": "a", "text": "one two", "target": {"word_index": 1, "zpf": 4.0}}],
+            "target: unknown field 'zpf'; did you mean 'zipf'",
+        ),
+        (
+            [{"id": "a", "text": "one two", "words": [{"index": 1, "text": "two", "zpf": 4.0}]}],
+            "an entry in 'words': unknown field 'zpf'; did you mean 'zipf'",
+        ),
+        (
+            [{"id": "a", "text": "one two", "words": [{"index": 1, "txt": "one", "zipf": 4.0}]}],
+            "an entry in 'words': unknown field 'txt'; did you mean 'text'",
+        ),
+        # A missing field or a value of the wrong shape is a ValueError too.
+        (
+            [{"id": "a", "text": "one two", "regions": [{"id": "r", "end": 2, "layer": "x"}]}],
+            "region 'r' lacks start",
+        ),
+        (
+            [{"id": "a", "text": "one two", "regions": [{"start": 0, "end": 2}]}],
+            "region None lacks id, layer",
+        ),
+        (
+            [{"id": "a", "text": "one two", "questions": [{"id": "q", "answer": True}]}],
+            "question 1 has no 'text'",
+        ),
+        ([{"id": "a", "text": "one two", "regions": 5}], "'regions' must be a list"),
+        ([{"id": "a", "text": "one two", "questions": 5}], "'questions' must be a list"),
+        ([{"id": "a", "text": "one two", "target": "two"}], "'target' must be an object"),
+        ([{"id": "a", "text": "one two", "target": 0}], "'target' must be an object, got 0"),
+        # str() would turn ["two"] into "['two']", whose brackets strip as punctuation.
+        (
+            [{"id": "a", "text": "one two", "target": {"word_index": 1, "word": ["two"]}}],
+            "the target word must be a string or a number",
+        ),
+        (
+            [{"id": "a", "text": "one True", "target": {"word_index": 1, "word": True}}],
+            "the target word must be a string or a number",
+        ),
+        (
+            [{"id": "a", "text": "one two", "words": [{"index": 1, "text": ["two"]}]}],
+            "the text of word 1 must be a string or a number",
+        ),
     ],
 )
 def test_loader_refuses_inconsistent_items(
@@ -311,11 +772,252 @@ def test_loader_refuses_inconsistent_items(
         load_stimulus_set(path)
 
 
+def test_a_number_may_name_a_numeral(tmp_path: Path) -> None:
+    item = {
+        "id": "a",
+        "text": "In 1990 it cost 3.5 pounds.",
+        "target": {"word_index": 1, "word": 1990},
+        "words": [{"index": 4, "text": 3.5, "zipf": 3.0}],
+    }
+    loaded = _set_of(tmp_path, [item]).items[0]
+    assert (loaded.target_index, loaded.word_zipf) == (1, {4: 3.0})
+
+
 def test_target_word_may_carry_punctuation_in_the_text(tmp_path: Path) -> None:
     path = tmp_path / "set.json"
     item = {"id": "a", "text": "one two.", "target": {"word_index": 1, "word": "two"}}
     path.write_text(json.dumps({"items": [item]}), encoding="utf-8")
     assert load_stimulus_set(path).items[0].target_index == 1
+
+
+def test_a_misspelt_set_field_is_refused(tmp_path: Path) -> None:
+    path = tmp_path / "set.json"
+    data = {"licence": "CC-BY-4.0", "items": [{"id": "a", "text": "one two"}]}
+    path.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(ValueError, match="did you mean 'license'"):
+        load_stimulus_set(path)
+
+
+def test_other_unknown_item_and_set_fields_load_with_a_warning(tmp_path: Path) -> None:
+    path = tmp_path / "set.json"
+    data = {"notes": "pilot", "items": [{"id": "a", "text": "one two", "notes": "check"}]}
+    path.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.warns(UserWarning, match="unknown field 'notes'") as caught:
+        stim = load_stimulus_set(path)
+    assert stim.items[0].passage.text == "one two"
+    assert [str(w.message) for w in caught] == [
+        "stimulus file: ignoring unknown field 'notes'",
+        "item 'a': ignoring unknown field 'notes'",
+    ]
+    # The warning points at the caller, not at the loader's internals.
+    assert all(w.filename == __file__ for w in caught)
+
+
+def test_a_field_close_only_to_a_field_present_loads_with_a_warning(tmp_path: Path) -> None:
+    # 'word' and 'region' are close to 'words' and 'regions', which the item has,
+    # and 'version' is not close enough to 'question' to count as its misspelling.
+    item = {"id": "a", "text": "one two", "words": [{"index": 0, "zipf": 5.0}], "word": "two",
+            "regions": [], "region": "r", "version": 2}
+    path = tmp_path / "set.json"
+    path.write_text(json.dumps({"items": [item]}), encoding="utf-8")
+    with pytest.warns(UserWarning) as caught:
+        load_stimulus_set(path)
+    assert [str(w.message) for w in caught] == [
+        "item 'a': ignoring unknown field 'region'",
+        "item 'a': ignoring unknown field 'version'",
+        "item 'a': ignoring unknown field 'word'",
+    ]
+
+
+@pytest.mark.parametrize("path", [_CONTROLLED, _LENGTH, _NATURAL])
+def test_the_bundled_sets_load_without_warnings(path: Path) -> None:
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        load_stimulus_set(path)
+
+
+def test_every_documented_field_loads_without_a_warning(tmp_path: Path) -> None:
+    # A documented field missing from the loader's list of fields would load with
+    # a false warning that it is ignored, and its misspellings would load too.
+    data = {"name": "n", "language": "en", "license": "CC0-1.0", "source": "s",
+            "citation": ["c"], "design": "d", "passages": [
+        {"id": "a", "text": "one two", "condition": "x", "pair": "p",
+         "target": {"word_index": 1, "word": "two", "zipf": 4.0, "length": 3},
+         "words": [{"index": 0, "text": "one", "zipf": 5.0}],
+         "regions": [{"id": "r", "start": 0, "end": 1, "layer": "x", "role": "target"}],
+         "questions": [{"id": "q", "text": "Q?", "answer": True, "kind": "literal", "region": "r"}],
+         "question_position": "before"},
+        {"id": "b", "text": "three", "question": "Q?", "answer": False}]}
+    path = tmp_path / "set.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        load_stimulus_set(path)
+
+
+def test_an_unknown_field_in_a_words_entry_loads_with_a_warning(tmp_path: Path) -> None:
+    words = [
+        {"index": 0, "text": "one", "zipf": 5.0, "surprisal": 7.2},
+        {"index": 1, "text": "two", "zipf": 4.0, "surprisal": 3.1},
+    ]
+    path = tmp_path / "set.json"
+    path.write_text(json.dumps({"items": [{"id": "a", "text": "one two", "words": words}]}))
+    with pytest.warns(UserWarning) as caught:
+        stim = load_stimulus_set(path)
+    assert stim.items[0].word_zipf == {0: 5.0, 1: 4.0}
+    assert {str(w.message) for w in caught} == {
+        "item 'a': an entry in 'words': ignoring unknown field 'surprisal'"
+    }
+    assert all(w.filename == __file__ for w in caught)
+
+
+def test_other_target_fields_are_kept_as_properties(tmp_path: Path) -> None:
+    item = {"id": "a", "text": "one two", "target": {"word_index": 1, "syllables": 1}}
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        loaded = _set_of(tmp_path, [item]).items[0]
+    assert (loaded.target_index, loaded.properties) == (1, {"syllables": 1})
+
+
+def test_null_question_and_answer_mean_no_question(tmp_path: Path) -> None:
+    # A spreadsheet with question and answer columns writes nulls for an item
+    # without a question.
+    path = tmp_path / "set.json"
+    item = {"id": "a", "text": "one two", "question": None, "answer": None}
+    path.write_text(json.dumps({"items": [item]}), encoding="utf-8")
+    assert load_stimulus_set(path).items[0].questions == []
+
+
+def test_null_single_question_fields_beside_a_questions_list(tmp_path: Path) -> None:
+    stim = _set_of(tmp_path, [{"id": "a", "text": "one two", "question": None, "answer": None,
+                               "questions": [{"text": "Two?", "answer": True}]}])
+    assert [q.text for q in stim.items[0].questions] == ["Two?"]
+
+
+def test_null_lists_mean_no_annotation(tmp_path: Path) -> None:
+    path = tmp_path / "set.json"
+    item = {"id": "a", "text": "one two", "words": None, "regions": None, "questions": None}
+    path.write_text(json.dumps({"citation": None, "items": [item]}), encoding="utf-8")
+    stim = load_stimulus_set(path)
+    assert stim.citation == []
+    assert (stim.items[0].word_zipf, stim.items[0].regions, stim.items[0].questions) == (
+        {}, [], []
+    )
+
+
+def test_a_null_question_position_means_after(tmp_path: Path) -> None:
+    item = {"id": "a", "text": "one two", "question": "Two?", "answer": True,
+            "question_position": None}
+    assert _set_of(tmp_path, [item]).items[0].question_position == "after"
+
+
+@pytest.mark.parametrize(
+    ("data", "message"),
+    [
+        (5, "must hold a list of items"),
+        (None, "must hold a list of items"),
+        ({"items": 5}, "must hold a list of items"),
+        ({"citation": 5, "items": [{"id": "a", "text": "one"}]}, "'citation' must be"),
+    ],
+)
+def test_a_file_of_the_wrong_shape_raises_value_error(
+    tmp_path: Path, data: object, message: str
+) -> None:
+    path = tmp_path / "set.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(ValueError, match=message):
+        load_stimulus_set(path)
+
+
+def test_decomposed_text_and_questions_load_in_nfc_form(tmp_path: Path) -> None:
+    # Text pasted from a PDF or a macOS application is often decomposed (NFD),
+    # which gives each accent a cell of its own in a fixed-width layout.
+    text, question = "Le café était fermé.", "Was the café open?"
+    item = {
+        "id": "a",
+        "text": unicodedata.normalize("NFD", text),
+        "questions": [{"text": unicodedata.normalize("NFD", question), "answer": False}],
+    }
+    path = tmp_path / "set.json"
+    path.write_text(json.dumps({"items": [item]}), encoding="utf-8")
+    nfc_text = unicodedata.normalize("NFC", text)
+    assert load_passages(path)[0].text == nfc_text
+    loaded = load_stimulus_set(path).items[0]
+    assert loaded.passage.text == nfc_text
+    assert loaded.questions[0].text == unicodedata.normalize("NFC", question)
+    layout = FixedWidthLayout()
+    boxes = [(a.x1, a.x2) for a in interest_areas(loaded.passage.words, layout)]
+    nfc_words = Passage(id="a", text=nfc_text).words
+    assert boxes == [(a.x1, a.x2) for a in interest_areas(nfc_words, layout)]
+
+
+def test_frequency_entries_may_name_their_word_in_lookup_form(tmp_path: Path) -> None:
+    # Case, punctuation and the Unicode normalisation form may differ from the token.
+    words = [
+        {"index": 0, "text": "un", "zipf": 6.0},
+        {"index": 1, "text": "cafe\u0301", "zipf": 4.0},
+        {"index": 2, "text": "noir", "zipf": 3.5},
+    ]
+    item = {"id": "a", "text": "Un caf\u00e9 “noir”.", "words": words}
+    path = tmp_path / "set.json"
+    path.write_text(json.dumps({"items": [item]}), encoding="utf-8")
+    assert load_stimulus_set(path).items[0].word_zipf == {0: 6.0, 1: 4.0, 2: 3.5}
+
+
+def test_a_text_edited_without_rebuilding_its_frequencies_is_refused(tmp_path: Path) -> None:
+    data = json.loads(_CONTROLLED.read_text(encoding="utf-8"))
+    item = next(i for i in data["items"] if i["id"] == "p01h")
+    item["text"] = item["text"].replace("metal", "copper")
+    path = tmp_path / "set.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(ValueError, match="'copper' in the text but 'metal'"):
+        load_stimulus_set(path)
+
+
+@pytest.mark.parametrize(
+    ("text", "word"),
+    [("He saw the “river”.", "“river”"), ("Un caf\u00e9 noir.", "cafe\u0301")],
+)
+def test_target_word_matches_with_partial_punctuation_or_another_normal_form(
+    tmp_path: Path, text: str, word: str
+) -> None:
+    index = 3 if text.startswith("He") else 1
+    item = {"id": "a", "text": text, "target": {"word_index": index, "word": word}}
+    path = tmp_path / "set.json"
+    path.write_text(json.dumps({"items": [item]}), encoding="utf-8")
+    assert load_stimulus_set(path).items[0].target_index == index
+
+
+def test_load_passages_refuses_text_that_is_not_a_string(tmp_path: Path) -> None:
+    # A spreadsheet's empty cell arrives as null, which str() showed as 'None'.
+    path = tmp_path / "set.json"
+    path.write_text(json.dumps([{"id": "a", "text": None}]), encoding="utf-8")
+    with pytest.raises(ValueError, match="must be a string that is not blank"):
+        load_passages(path)
+
+
+def test_integer_ids_still_load_as_strings(tmp_path: Path) -> None:
+    path = tmp_path / "set.json"
+    path.write_text(json.dumps([{"id": 7, "text": "one two"}]), encoding="utf-8")
+    assert load_passages(path)[0].id == "7"
+    assert load_stimulus_set(path).items[0].passage.id == "7"
+
+
+def test_whole_numbers_written_as_floats_load_as_integers(tmp_path: Path) -> None:
+    # pandas writes an integer column with a missing cell as floats, such as 1.0.
+    item = {
+        "id": "a",
+        "text": "one two three",
+        "target": {"word_index": 1.0},
+        "regions": [{"id": "r", "start": 1.0, "end": 3.0, "layer": "x"}],
+        "words": [{"index": 2.0, "zipf": 4.0}],
+    }
+    path = tmp_path / "set.json"
+    path.write_text(json.dumps({"items": [item]}), encoding="utf-8")
+    loaded = load_stimulus_set(path).items[0]
+    assert loaded.target_index == 1
+    assert (loaded.regions[0].start, loaded.regions[0].end) == (1, 3)
+    assert loaded.word_zipf == {2: 4.0}
 
 
 def test_load_passages_refuses_repeated_ids(tmp_path: Path) -> None:
