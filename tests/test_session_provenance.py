@@ -138,6 +138,7 @@ def test_a_screen_size_given_as_a_list_is_kept_as_a_pair() -> None:
     "fields",
     [
         {"viewing_distance_m": 60},  # centimetres typed as metres
+        {"viewing_distance_m": 5.0},
         {"viewing_distance_m": 0},
         {"viewing_distance_m": -0.6},
         {"viewing_distance_m": math.nan},
