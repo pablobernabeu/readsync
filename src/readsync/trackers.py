@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
-from .dataviewer import trial_end_messages, trial_start_messages, write_ias
+from .dataviewer import ias_file_name, trial_end_messages, trial_start_messages, write_ias
 from .text import InterestArea
 
 __all__ = ["GazeSample", "Tracker", "NullTracker", "EyeLinkTracker"]
@@ -182,7 +182,10 @@ class EyeLinkTracker:
         :meth:`connect` refuses one that already exists or that has
         interest-area sets named after it, because pylink would save the new
         data file under another, unused name, and the new sets would replace
-        the earlier session's.
+        the earlier session's. With ``interest_area_files``, a message in the
+        data file names each set after this file, so the file's name must
+        contain no whitespace and have at most 105 characters before its
+        extension.
     graphics:
         A ready-made calibration graphics environment. When neither this nor
         ``graphics_factory`` is given, pylink's built-in graphics are used.
@@ -227,6 +230,10 @@ class EyeLinkTracker:
         self.calibration = calibration
         self.screen_size = screen_size
         self.edf_name = _validate_edf_name(edf_name)
+        if interest_area_files and receive_to is not None:
+            # A name that the trial messages cannot carry fails here, before the
+            # session starts. The 9999th trial's set has the longest name checked.
+            ias_file_name(receive_to, 9999)
         self.receive_to = receive_to
         self.graphics = graphics
         self.graphics_factory = graphics_factory
@@ -401,15 +408,16 @@ class EyeLinkTracker:
 
         Called by the session before the passage's drift check. The messages
         are written whether or not the tracker is recording, as in SR Research's
-        trial structure.
+        trial structure. The interest-area set is written beside the local data
+        file, named after it and the trial's position in the session (see
+        :func:`readsync.dataviewer.ias_file_name`).
         """
         self._trials += 1
         ias_file = None
         if self.interest_area_files:
-            # Named after the local data file and the trial's position in the
-            # session. connect() refuses names that an earlier session used.
+            # connect() refuses names that an earlier session used.
             local_edf = self._local_edf()
-            ias_file = f"{local_edf.stem}_{self._trials:03d}.ias"
+            ias_file = ias_file_name(local_edf, self._trials)
             write_ias(areas, local_edf.parent / ias_file)
         for message in trial_start_messages(trial_id, ias_file):
             self.send_message(message)

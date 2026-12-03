@@ -31,6 +31,7 @@ from .markers import EYELINK_MESSAGE_LIMIT
 from .text import InterestArea
 
 __all__ = [
+    "ias_file_name",
     "ias_text",
     "trial_end_messages",
     "trial_start_messages",
@@ -38,6 +39,7 @@ __all__ = [
 ]
 
 _UNSAFE_VALUE = re.compile(r"\s+")
+_IAREA_FILE = "!V IAREA FILE "
 
 
 def _value(value: object) -> str:
@@ -62,6 +64,30 @@ def ias_text(areas: Sequence[InterestArea]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _fits_iarea_message(name: str) -> bool:
+    """Whether ``!V IAREA FILE`` can carry the file name ``name`` unchanged."""
+    return not _UNSAFE_VALUE.search(name) and len(_IAREA_FILE + name) <= EYELINK_MESSAGE_LIMIT
+
+
+def ias_file_name(data_file: str | Path, trial: int) -> str:
+    """Return the name of a trial's interest-area set, or raise ``ValueError``.
+
+    The set is named after the local data file and the trial's position in the
+    session. ``!V IAREA FILE`` carries the name unchanged, so the data file's
+    name must contain no whitespace and be short enough for the set's name to
+    fit in one EyeLink message.
+    """
+    name = f"{Path(data_file).stem}_{trial:03d}.ias"
+    if not _fits_iarea_message(name):
+        raise ValueError(
+            "the interest-area sets are named after the local data file "
+            f"{str(data_file)!r}, so its name must contain no whitespace and be short "
+            f"enough for {name!r} to fit in a {EYELINK_MESSAGE_LIMIT}-character "
+            "EyeLink message"
+        )
+    return name
+
+
 def write_ias(areas: Sequence[InterestArea], path: str | Path) -> Path:
     """Write the interest-area set for ``areas`` to ``path`` and return it.
 
@@ -80,11 +106,19 @@ def trial_start_messages(trial_id: str, ias_file: str | None = None) -> list[str
 
     ``ias_file`` is the set's file name as Data Viewer should resolve it. SR
     Research's demonstration scripts write the set beside the EDF file and give
-    the bare file name.
+    the bare file name. The name is sent unchanged, so a name with whitespace,
+    or one too long for an EyeLink message, raises ``ValueError``. Changed to
+    fit, it would name a file that does not exist. :func:`ias_file_name` gives
+    a name that fits.
     """
     messages = [f"TRIALID {_value(trial_id)}"]
     if ias_file is not None:
-        messages.append(f"!V IAREA FILE {_value(ias_file)}")
+        if not _fits_iarea_message(ias_file):
+            raise ValueError(
+                f"the interest-area file name {ias_file!r} must contain no whitespace "
+                f"and fit in a {EYELINK_MESSAGE_LIMIT}-character EyeLink message"
+            )
+        messages.append(_IAREA_FILE + ias_file)
     return [message[:EYELINK_MESSAGE_LIMIT] for message in messages]
 
 

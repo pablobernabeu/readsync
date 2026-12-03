@@ -185,6 +185,30 @@ def test_eyelink_trial_messages_and_interest_area_file(tmp_path: Path) -> None:
     assert len(lines) == 3
 
 
+@pytest.mark.parametrize("name", ["P07 S1.edf", "P07\tS1.edf", "x" * 106 + ".edf"])
+def test_eyelink_refuses_a_local_name_the_trial_messages_cannot_carry(
+    name: str, tmp_path: Path
+) -> None:
+    from readsync.trackers import EyeLinkTracker
+
+    with pytest.raises(ValueError, match="whitespace"):
+        EyeLinkTracker(receive_to=str(tmp_path / name))
+    # Without interest-area files, no message names the file.
+    EyeLinkTracker(receive_to=str(tmp_path / name), interest_area_files=False)
+
+
+def test_eyelink_writes_each_set_under_the_name_its_message_gives(tmp_path: Path) -> None:
+    from readsync.text import FixedWidthLayout, interest_areas, tokenise
+    from readsync.trackers import EyeLinkTracker
+
+    folder = tmp_path / "my data"  # only the file's own name is sent
+    tracker = EyeLinkTracker(receive_to=str(folder / ("x" * 105 + ".edf")))
+    tracker._link = _FakeLink()
+    tracker.begin_trial("p1", interest_areas(tokenise("a cat"), FixedWidthLayout()))
+    named = tracker._link.messages[1].removeprefix("!V IAREA FILE ")
+    assert (folder / named).exists()
+
+
 def test_eyelink_trial_messages_without_interest_area_files(tmp_path: Path) -> None:
     from readsync.trackers import EyeLinkTracker
 

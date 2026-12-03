@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from readsync.dataviewer import (
+    ias_file_name,
     ias_text,
     trial_end_messages,
     trial_start_messages,
@@ -47,6 +48,25 @@ def test_write_ias_never_replaces_a_file(tmp_path: Path) -> None:
 def test_trial_start_messages_open_the_trial_and_name_the_set() -> None:
     assert trial_start_messages("p1", "p1.ias") == ["TRIALID p1", "!V IAREA FILE p1.ias"]
     assert trial_start_messages("p1") == ["TRIALID p1"]
+
+
+@pytest.mark.parametrize("name", ["sub 01_001.ias", "x" * 111 + ".ias"])
+def test_trial_start_messages_refuse_a_set_name_they_cannot_carry(name: str) -> None:
+    # Changed to fit, the name would point to a file that does not exist.
+    with pytest.raises(ValueError, match="whitespace"):
+        trial_start_messages("p1", name)
+    assert trial_start_messages("p1", "x" * 110 + ".ias")[1].endswith(".ias")
+
+
+def test_ias_file_name_follows_the_data_file_and_the_trial() -> None:
+    assert ias_file_name("data/s01.edf", 1) == "s01_001.ias"
+    assert ias_file_name(Path("my data") / "s01.edf", 1000) == "s01_1000.ias"
+
+
+@pytest.mark.parametrize("data_file", ["P07 S1.edf", "P07\u00a0S1.edf", "x" * 106 + ".edf"])
+def test_ias_file_name_refuses_a_data_file_name_the_message_cannot_carry(data_file: str) -> None:
+    with pytest.raises(ValueError, match="whitespace"):
+        ias_file_name(data_file, 9999)
 
 
 def test_trial_end_messages_attach_variables_and_close_the_trial() -> None:
