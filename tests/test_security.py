@@ -251,6 +251,27 @@ def test_a_stale_connect_wrapper_does_not_drop_another_patch_of_connect_ex() -> 
     assert socket.socket.connect is original
 
 
+def test_a_guard_replaces_both_wrappers_left_by_other_patches() -> None:
+    from unittest import mock
+
+    original, original_ex = socket.socket.connect, socket.socket.connect_ex
+    with NetworkGuard():
+        patchers = [
+            mock.patch.object(socket.socket, name, getattr(socket.socket, name))
+            for name in ("connect", "connect_ex")
+        ]
+        for patcher in patchers:
+            patcher.start()
+    for patcher in reversed(patchers):
+        patcher.stop()  # puts both of the guard's wrappers back after it has exited
+    with _refusing_address() as address, NetworkGuard():
+        with socket.socket() as sock, pytest.raises(ConnectionRefusedError):
+            sock.connect(address)
+        with socket.socket() as sock:
+            assert sock.connect_ex(address) != 0
+    assert (socket.socket.connect, socket.socket.connect_ex) == (original, original_ex)
+
+
 def test_a_patch_that_wraps_a_guard_and_outlives_it_does_not_recurse() -> None:
     from unittest import mock
 
