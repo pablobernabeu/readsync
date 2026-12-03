@@ -1,11 +1,13 @@
 # Lint, type-check and test the Python package on Linux and Windows, build and
-# test its distributions, and test the browser demo's gaze maths. The tests
-# install the eyelink and lsl extras. SR Research's pylink runs the EyeLink
+# test its distributions, and test the browser demo's gaze maths. The test jobs
+# install the lsl extra, and the eyelink extra on Python 3.10 to 3.14, for which
+# SR Research publishes pylink wheels. SR Research's pylink runs the EyeLink
 # backend's calls in its dummy mode, and its licence permits educational and
 # non-commercial use. pylsl's wheels for Linux and Windows bundle liblsl, so
 # markers pass through a real Lab Streaming Layer outlet to an inlet on the
-# runner. Each action is pinned to the commit of a release, which a moved tag
-# cannot change, and the comment beside it names the release.
+# runner. Each action is pinned to a release's commit, so moving the release's tag
+# cannot change the code that runs, and the comment beside each pin names the
+# release.
 name: CI
 
 on:
