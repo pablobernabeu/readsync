@@ -64,6 +64,9 @@ lsl = ["pylsl>=1.16"]
 # sets for it is enough.
 dev = ["pytest==9.2.0", "ruff==0.17.6", "mypy==2.4.1", "packaging>=24"]
 
+[project.scripts]
+readsync = "readsync.cli:main"
+
 [project.urls]
 Homepage = "https://github.com/pablobernabeu/readsync"
 Repository = "https://github.com/pablobernabeu/readsync"

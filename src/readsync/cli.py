@@ -1,0 +1,497 @@
+"""The ``readsync`` command: write keys, and verify and export session logs.
+
+The command lets someone check and export a session's encrypted log without
+writing Python, such as an analyst who works in R or a lab manager after a
+crash. ``readsync keygen`` writes a new key to a file that only its owner can
+read. ``readsync verify`` checks every record of a log and, given the head
+stored at the end of the session, that the log ends there. ``readsync export``
+writes the verified events as CSV, and the quality report as JSON, as
+:func:`readsync.export.log_to_csv` and :func:`readsync.quality.log_quality` do.
+
+Keys are read from files, or from standard input with ``--key-file -``. A key
+given on the command line could be seen by other users of the computer and
+would stay in the shell's history, and a key in an environment variable would
+pass to every program started from the shell, so the command accepts neither.
+The exit status is 0 on success, 1 when a log fails verification or does not
+end at the stored head, 2 for a usage error or a file that cannot be read or
+written, and 3 when ``export --recover`` wrote the records before the damage in
+a log.
+"""
+
+from __future__ import annotations
+
+import argparse
+import math
+import os
+import re
+import sys
+import tempfile
+import warnings
+from collections.abc import Callable, Sequence
+from functools import partial
+from pathlib import Path
+from typing import Any
+
+from ._version import __version__
+from .export import events_to_csv
+from .quality import quality_to_json, session_quality
+from .security import DecryptionError, _key_from, read_key_file, write_key_file
+from .storage import EventLog, IntegrityError, recover_events
+
+__all__ = ["main"]
+
+# The exit statuses, which scripts that run the command depend on.
+_OK = 0
+_FAILED = 1
+_USAGE = 2
+_RECOVERED = 3
+
+_EPILOG = """\
+Run readsync COMMAND --help for the options of a command. Keys are read from
+files, or from standard input with --key-file -, and never from the command
+line. Exports are not encrypted, so store them under the same controls as the
+participant data.
+
+exit status:
+  0  success
+  1  the log failed verification, or it does not end at the stored head
+  2  a usage error, or a file that cannot be read or written
+  3  export --recover wrote the records before the damage in a log
+"""
+
+
+class _UsageError(Exception):
+    """A problem with the arguments or the files, reported in one line."""
+
+
+def _count(n: int, noun: str) -> str:
+    """``n`` followed by ``noun``, made plural unless ``n`` is 1."""
+    return f"{n} {noun}" if n == 1 else f"{n} {noun}s"
+
+
+def _head(text: str) -> tuple[int, str]:
+    """Parse a head written as COUNT:HASH."""
+    match = re.fullmatch(r"([0-9]+):([0-9a-fA-F]{64})", text.strip())
+    if match is None:
+        raise argparse.ArgumentTypeError(
+            f"{text!r} is not a head. Write it as COUNT:HASH, the number of records and "
+            "the 64-character chain hash, as verify prints it."
+        )
+    return int(match[1]), match[2].lower()
+
+
+def _rate(text: str) -> float:
+    """Parse a rate, which must be a positive, finite number of samples per second."""
+    try:
+        rate = float(text)
+    except ValueError:
+        rate = math.nan
+    # The quality report reads a rate that is not a number as no loss at all.
+    if not (math.isfinite(rate) and rate > 0):
+        raise argparse.ArgumentTypeError(
+            f"{text!r} is not a rate. Give a positive number of samples per second."
+        )
+    return rate
+
+
+def _read_key(source: str) -> bytes:
+    """Return the key held in the file ``source``, or on standard input for ``-``."""
+    if source == "-":
+        if sys.stdin.isatty():
+            # Typing the key would show it on the screen.
+            raise _UsageError(
+                "--key-file - reads the key from standard input, which is a terminal here. "
+                "Pipe the key in, for example from a password manager, or give the path of "
+                "the key file."
+            )
+        try:
+            return _key_from(sys.stdin.buffer.read(), "standard input")
+        except ValueError as exc:
+            raise _UsageError(f"{exc}. Check what is piped to the command.") from None
+    try:
+        # The warning about the file's permissions is printed as one line, as
+        # the command's errors are.
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            key = read_key_file(source)
+    except ValueError as exc:
+        raise _UsageError(f"{exc}. Check that --key-file names the key file.") from None
+    except OSError as exc:
+        raise _UsageError(f"cannot read the key file {source}: {exc.strerror or exc}") from None
+    for warning in caught:
+        print(f"readsync: warning: {warning.message}", file=sys.stderr)
+    return key
+
+
+def _existing_log(path: Path) -> Path:
+    """Return ``path``, or raise :class:`_UsageError` unless it is a file."""
+    # EventLog creates the folder of a log that does not exist and reads the
+    # missing file as a log of no records, which verifies, so a mistyped path
+    # must be refused before EventLog sees it.
+    if not path.exists():
+        raise _UsageError(f"{path} does not exist. Check the path of the log.")
+    if not path.is_file():
+        raise _UsageError(f"{path} is not a file. Give the path of a session's log.")
+    return path
+
+
+def _read_log(path: Path, key: bytes) -> tuple[list[dict[str, Any]], tuple[int, str]]:
+    """Return the events of the log at ``path`` and its head, once every
+    record has been verified."""
+    log = EventLog(path, key=key)
+    return log.events(), log.head
+
+
+def _damage(path: Path, key: bytes, error: Exception) -> tuple[list[dict[str, Any]], str]:
+    """Return the verified events before the damage in a log that failed
+    verification with ``error``, and a description of the damage."""
+    events, problem = recover_events(path, key=key)
+    if problem is None:
+        # A second reading found no damage, so the file changed between the
+        # two, as when a session is still writing it.
+        raise _UsageError(
+            f"{path} changed while it was read. Run the command again once no session "
+            "is writing to it."
+        )
+    first = len(events)
+    if isinstance(error, IntegrityError):
+        return events, (
+            f"the hash chain breaks at record {first}, so records were removed, reordered "
+            "or inserted"
+        )
+    if first == 0:
+        return events, (
+            "record 0 cannot be decrypted, so the key is wrong, the first record is "
+            "damaged or the file is not a readsync log"
+        )
+    return events, f"record {first} cannot be decrypted, so it was altered or damaged"
+
+
+def _verified_before(n: int) -> str:
+    """The sentence that says how many records before the damage verify."""
+    if n == 0:
+        return ""
+    if n == 1:
+        return " The record before it verifies."
+    return f" The {n} records before it verify."
+
+
+def _status(events: list[dict[str, Any]]) -> str:
+    """The status in the ``session_end`` event that closes the log, or why
+    there is none."""
+    last = events[-1] if events else {}
+    if last.get("type") == "session_end":
+        return str(last.get("status"))
+    return (
+        "none (the log does not end with a session_end event, so the session did not "
+        "finish or the log was cut short)"
+    )
+
+
+def _shown(value: object) -> str:
+    """``value`` as the report prints it."""
+    return "none" if value is None else str(value)
+
+
+def _mismatch(count: int, chain: str, stored: tuple[int, str]) -> str:
+    """Why a log that ends at the head ``count:chain`` differs from ``stored``."""
+    held = f"it holds {_count(count, 'record')} where the stored head counts {stored[0]}"
+    if count < stored[0]:
+        return f"{held}, so records were removed from its end, or it is another log"
+    if count > stored[0]:
+        return f"{held}, so records were added after the head was stored, or it is another log"
+    return (
+        f"it holds the {_count(count, 'record')} that the stored head counts, but its last "
+        f"chain hash is {chain}, so it is another log, or someone who holds the key "
+        "rewrote it"
+    )
+
+
+def _check_outputs(outputs: list[Path], inputs: list[Path], *, force: bool) -> None:
+    """Refuse, before anything is written, an output that would replace an
+    input, another output, a folder or, without ``force``, an existing file."""
+    for i, out in enumerate(outputs):
+        if any(_same_file(out, given) for given in inputs):
+            raise _UsageError(
+                f"{out} is an input of this export, and an export never replaces its log "
+                "or its key. Give another path for the output."
+            )
+        if any(_same_file(out, other) for other in outputs[:i]):
+            raise _UsageError(f"--events and --quality both name {out}. Give each its own file.")
+        if out.is_dir():
+            raise _UsageError(f"{out} is a folder. Give the path of the file to write.")
+        if os.path.lexists(out) and not force:
+            raise _UsageError(f"{out} already exists. Pass --force to replace it.")
+
+
+def _same_file(a: Path, b: Path) -> bool:
+    """Whether ``a`` and ``b`` name the same file, which need not exist yet."""
+    if a.exists() and b.exists():
+        return os.path.samefile(a, b)
+    return a.resolve() == b.resolve()
+
+
+def _write_privately(out: Path, write: Callable[[Path], object], *, force: bool) -> None:
+    """Create ``out`` with ``write``, readable and writable by its owner only,
+    replacing an existing file only when ``force`` is true."""
+    try:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        # The file is written in a new folder, which on POSIX systems only its
+        # owner can open, and then moved into place. Other users therefore
+        # cannot read it while it is written, and a write that fails leaves no
+        # partial file.
+        with tempfile.TemporaryDirectory(dir=out.parent, prefix=".readsync-") as scratch:
+            draft = Path(scratch) / out.name
+            write(draft)
+            draft.chmod(0o600)
+            if not force:
+                # Claiming the name fails if a file has appeared there since the
+                # outputs were checked, and that file is then left as it is.
+                os.close(os.open(out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+            os.replace(draft, out)
+    except FileExistsError:
+        raise _UsageError(f"{out} already exists. Pass --force to replace it.") from None
+    except OSError as exc:
+        raise _UsageError(f"cannot write {out}: {exc.strerror or exc}") from None
+
+
+def _cmd_keygen(args: argparse.Namespace) -> int:
+    """Run ``readsync keygen``, which writes a new key file."""
+    out: Path = args.out
+    try:
+        write_key_file(out)
+    except FileExistsError:
+        raise _UsageError(
+            f"{out} already exists, and a key file is never replaced, since the logs "
+            "encrypted with its key could no longer be read. Choose another name."
+        ) from None
+    except FileNotFoundError:
+        raise _UsageError(
+            f"{out.parent} does not exist. Create the folder first, so that you choose who "
+            "can open it."
+        ) from None
+    except OSError as exc:
+        raise _UsageError(f"cannot write the key file {out}: {exc.strerror or exc}") from None
+    print(f"wrote a new key to {out}")
+    print("Keep it apart from the data. Logs encrypted with it cannot be read without it.")
+    return _OK
+
+
+def _cmd_verify(args: argparse.Namespace) -> int:
+    """Run ``readsync verify``, which checks a log and prints its head and status."""
+    path = _existing_log(args.log)
+    key = _read_key(args.key_file)
+    try:
+        events, (count, chain) = _read_log(path, key)
+    except (DecryptionError, IntegrityError) as exc:
+        before, damage = _damage(path, key, exc)
+        print(
+            f"readsync: {path} failed verification: {damage}.{_verified_before(len(before))}",
+            file=sys.stderr,
+        )
+        return _FAILED
+    starts = [event for event in events if event.get("type") == "session_start"]
+    start = starts[-1] if starts else {}
+    print(f"log: {path}")
+    print(f"records: {count}")
+    print(f"head: {count}:{chain}")
+    print(f"participant: {_shown(start.get('participant'))}")
+    print(f"session: {_shown(start.get('session'))}")
+    print(f"status: {_status(events)}")
+    if args.head is None:
+        return _OK
+    if (count, chain) == args.head:
+        print("stored head: matches")
+        return _OK
+    print("stored head: does not match")
+    print(
+        f"readsync: {path} does not end at the stored head: "
+        f"{_mismatch(count, chain, args.head)}.",
+        file=sys.stderr,
+    )
+    return _FAILED
+
+
+def _cmd_export(args: argparse.Namespace) -> int:
+    """Run ``readsync export``, which verifies a log and exports its events."""
+    path = _existing_log(args.log)
+    if args.expected_rate_hz is not None and args.quality is None:
+        raise _UsageError("--expected-rate-hz is for the quality report, so give --quality too.")
+    outputs: list[Path] = [args.events] if args.quality is None else [args.events, args.quality]
+    inputs = [path] if args.key_file == "-" else [path, Path(args.key_file)]
+    _check_outputs(outputs, inputs, force=args.force)
+    key = _read_key(args.key_file)
+    status = _OK
+    try:
+        events, _ = _read_log(path, key)
+    except (DecryptionError, IntegrityError) as exc:
+        events, damage = _damage(path, key, exc)
+        failed = f"readsync: {path} failed verification: {damage}."
+        if not args.recover or not events:
+            advice = " Pass --recover to export the records before the damage." if events else ""
+            print(
+                f"{failed}{_verified_before(len(events))} Nothing was written.{advice}",
+                file=sys.stderr,
+            )
+            return _FAILED
+        kept = "the record" if len(events) == 1 else f"the {len(events)} records"
+        print(f"{failed} Exporting {kept} before it, as --recover asks.", file=sys.stderr)
+        status = _RECOVERED
+    report = None
+    if args.quality is not None:
+        try:
+            report = session_quality(events, expected_rate_hz=args.expected_rate_hz)
+        except ValueError as exc:
+            raise _UsageError(
+                f"no quality report can be made from {path}, so nothing was written: {exc}"
+            ) from None
+    _write_privately(
+        args.events,
+        partial(events_to_csv, events, include_start_time=args.include_start_time),
+        force=args.force,
+    )
+    print(f"wrote {_count(len(events), 'event')} to {args.events}")
+    if report is not None:
+        _write_privately(args.quality, partial(quality_to_json, report), force=args.force)
+        print(f"wrote the quality report to {args.quality}")
+    return status
+
+
+def _parser() -> argparse.ArgumentParser:
+    """The parser of the command and its three subcommands."""
+    parser = argparse.ArgumentParser(
+        prog="readsync",
+        description="Write keys, and verify and export the encrypted logs of readsync sessions.",
+        epilog=_EPILOG,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        # Every parser refuses abbreviated options, so that --key is not taken
+        # for --key-file and a new option cannot make a script's abbreviation
+        # ambiguous.
+        allow_abbrev=False,
+    )
+    parser.add_argument("--version", action="version", version=f"readsync {__version__}")
+    commands = parser.add_subparsers(
+        title="commands", dest="command", required=True, metavar="COMMAND"
+    )
+    key_help = "the file that holds the log's key, or - to read the key from standard input"
+
+    keygen = commands.add_parser(
+        "keygen",
+        help="write a new key to a file that only its owner can read",
+        description="""\
+Write a new key to OUT, a new file that only its owner can read and write.
+An existing file is never replaced, and the key is never printed. Run it once
+for the data key, which encrypts the logs, and once for the pseudonymisation
+key, and keep both apart from the data. On Windows, the file takes the
+permissions of its folder instead, so keep it in a folder that only you can
+open.""",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        allow_abbrev=False,
+    )
+    keygen.add_argument("out", metavar="OUT", type=Path, help="the key file to create")
+    keygen.set_defaults(run=_cmd_keygen)
+
+    verify = commands.add_parser(
+        "verify",
+        help="check that a log is intact, and print its head and status",
+        description="""\
+Decrypt every record of LOG and check the hash chain, without writing
+anything. Then print the number of records, the head (COUNT:HASH), the
+participant, the session and its status. A log cut short at its end still
+verifies, so give the head stored at the end of the session with --head to
+check that the log is complete.""",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        allow_abbrev=False,
+    )
+    verify.add_argument("log", metavar="LOG", type=Path, help="the session's log")
+    verify.add_argument("--key-file", metavar="FILE", required=True, help=key_help)
+    verify.add_argument(
+        "--head",
+        metavar="COUNT:HASH",
+        type=_head,
+        help="the head stored at the end of the session, at which the log must end",
+    )
+    verify.set_defaults(run=_cmd_verify)
+
+    export = commands.add_parser(
+        "export",
+        help="verify a log, then write its events as CSV",
+        description="""\
+Verify LOG, then write its events to a CSV with one row per event. With
+--quality, also write the session's quality report as JSON. The files hold
+what log_to_csv and log_quality give in Python. If the log fails
+verification, nothing is written unless --recover is given. The files are
+created readable and writable by their owner only, and an existing file is
+replaced only with --force. They are not encrypted, so store them under the
+same controls as the participant data.""",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        allow_abbrev=False,
+    )
+    export.add_argument("log", metavar="LOG", type=Path, help="the session's log")
+    export.add_argument("--key-file", metavar="FILE", required=True, help=key_help)
+    export.add_argument(
+        "--events",
+        metavar="OUT.csv",
+        type=Path,
+        required=True,
+        help="the CSV to write, with one row per event",
+    )
+    export.add_argument(
+        "--quality",
+        metavar="OUT.json",
+        type=Path,
+        help="also write the session's quality report as JSON",
+    )
+    export.add_argument(
+        "--expected-rate-hz",
+        metavar="HZ",
+        type=_rate,
+        help="the rate at which new gaze samples were expected, in samples per second. "
+        "Without it, the quality report gives the loss only for an EyeLink or NullTracker "
+        "session",
+    )
+    export.add_argument(
+        "--include-start-time",
+        action="store_true",
+        help="also export the date and time at which the session started, which can "
+        "identify the participant",
+    )
+    export.add_argument(
+        "--recover",
+        action="store_true",
+        help="if the log fails verification, write the records before the damage and exit "
+        "with status 3",
+    )
+    export.add_argument("--force", action="store_true", help="replace files that already exist")
+    export.set_defaults(run=_cmd_export)
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Run the ``readsync`` command and return its exit status.
+
+    Parameters
+    ----------
+    argv:
+        The arguments that follow the command's name, or ``None`` for those
+        in ``sys.argv``.
+
+    Raises
+    ------
+    SystemExit
+        With status 2 when the parser finds a usage error, such as a missing
+        option, and with status 0 after ``--help`` or ``--version``.
+    """
+    args = _parser().parse_args(argv)
+    try:
+        status: int = args.run(args)
+    except _UsageError as exc:
+        print(f"readsync: error: {exc}", file=sys.stderr)
+        return _USAGE
+    except OSError as exc:
+        # Reading the log can fail as reading any file can, for example on its
+        # permissions, and the error names the file where it can.
+        where = "" if exc.filename is None else f"{exc.filename}: "
+        print(f"readsync: error: {where}{exc.strerror or exc}", file=sys.stderr)
+        return _USAGE
+    return status
