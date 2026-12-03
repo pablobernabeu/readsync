@@ -65,10 +65,11 @@ def test_network_guard_blocks_outbound() -> None:
 
 
 def test_network_guard_restores_connect() -> None:
-    original = socket.socket.connect
+    original, original_ex = socket.socket.connect, socket.socket.connect_ex
     with NetworkGuard():
         pass
     assert socket.socket.connect is original
+    assert socket.socket.connect_ex is original_ex
 
 
 def test_pseudonymise_known_answer() -> None:
@@ -195,6 +196,45 @@ def test_a_wrapper_left_installed_by_another_patch_is_not_saved_as_the_original(
         with pytest.raises(ConnectionRefusedError):
             sock.connect(("127.0.0.1", 9))  # loopback is allowed and must not recurse
         sock.close()
+    assert socket.socket.connect is original
+
+
+def test_a_connect_ex_wrapper_left_by_another_patch_is_not_saved_as_the_original() -> None:
+    from unittest import mock
+
+    original = socket.socket.connect_ex
+    with NetworkGuard():
+        patcher = mock.patch.object(socket.socket, "connect_ex", socket.socket.connect_ex)
+        patcher.start()
+    patcher.stop()  # puts the guard's connect_ex wrapper back after the guard has exited
+    with NetworkGuard():
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            # Loopback is allowed, so the real connect_ex must run and report
+            # the refused connection.
+            assert sock.connect_ex(("127.0.0.1", 9)) != 0
+        finally:
+            sock.close()
+    assert socket.socket.connect_ex is original
+
+
+def test_a_stale_connect_wrapper_does_not_drop_another_patch_of_connect_ex() -> None:
+    from unittest import mock
+
+    original = socket.socket.connect
+    with NetworkGuard():
+        patcher = mock.patch.object(socket.socket, "connect", socket.socket.connect)
+        patcher.start()
+    patcher.stop()  # puts the guard's connect wrapper back after the guard has exited
+
+    def library_connect_ex(sock: socket.socket, address: object) -> int:
+        return 0
+
+    with mock.patch.object(socket.socket, "connect_ex", library_connect_ex):
+        with NetworkGuard():
+            pass
+        # Another library's patch, in place before the guard, is put back after it.
+        assert socket.socket.connect_ex is library_connect_ex
     assert socket.socket.connect is original
 
 

@@ -205,12 +205,18 @@ class NetworkGuard(AbstractContextManager["NetworkGuard"]):
         global _SAVED_METHODS
         with _GUARD_LOCK:
             if not _ACTIVE_GUARDS:
-                current = (socket.socket.connect, socket.socket.connect_ex)
-                # If a wrapper of ours is still installed, because another
-                # patch replaced it and was later undone, keep the methods saved
-                # before it rather than saving the wrapper as the original.
-                if current[0] is not _guarded_connect or _SAVED_METHODS is None:
-                    _SAVED_METHODS = current
+                connect, connect_ex = socket.socket.connect, socket.socket.connect_ex
+                # A wrapper of ours is still installed if another patch replaced
+                # it and was undone after the last guard exited. Keep the method
+                # saved before it, because a wrapper saved as the original would
+                # call itself. Another patch can affect either method alone, so
+                # each is checked on its own.
+                if _SAVED_METHODS is not None:
+                    if connect is _guarded_connect:
+                        connect = _SAVED_METHODS[0]
+                    if connect_ex is _guarded_connect_ex:
+                        connect_ex = _SAVED_METHODS[1]
+                _SAVED_METHODS = (connect, connect_ex)
                 socket.socket.connect = _guarded_connect  # type: ignore[method-assign,assignment]
                 socket.socket.connect_ex = _guarded_connect_ex  # type: ignore[method-assign,assignment]
             _ACTIVE_GUARDS.append(self)
