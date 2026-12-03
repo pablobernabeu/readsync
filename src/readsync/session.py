@@ -313,7 +313,7 @@ class ReadingSession:
         # no error is taken to have been aborted or escalated.
         status = getattr(self.tracker, "last_drift_status", None)
         if status is not None:
-            event["status"] = status
+            event["drift_status"] = status
         self.log.append(event)
         escalated = status != 0 if status is not None else error is None
         # The calibration outcome is logged after an escalated check and whenever
@@ -464,7 +464,7 @@ class ReadingSession:
                 self._run_item(item, areas)
             end = {"status": "completed"}
         except BaseException as exc:
-            end["error"] = type(exc).__name__
+            end["exception"] = type(exc).__name__
             raise
         finally:
             # Each step runs even if an earlier one fails, so the tracker's data

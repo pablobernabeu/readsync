@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import csv
 from pathlib import Path
 
 import pytest
 
+from readsync.export import log_to_csv
 from readsync.markers import Marker, NullMarkerSink
 from readsync.security import new_data_key
 from readsync.session import HeadlessPresenter, ReadingSession
@@ -346,7 +348,7 @@ def test_a_crashed_session_is_closed_as_aborted(tmp_path: Path) -> None:
     with pytest.raises(RuntimeError, match="display lost"):
         session.run([Passage(id="p1", text="a b c")])
     end = log.events()[-1]
-    assert (end["status"], end["error"]) == ("aborted", "RuntimeError")
+    assert (end["status"], end["exception"]) == ("aborted", "RuntimeError")
 
 
 def test_session_start_names_the_session_and_its_plan(tmp_path: Path) -> None:
@@ -549,7 +551,7 @@ def test_a_reported_drift_status_decides_whether_a_recalibration_is_logged(
     session.run([Passage(id="p1", text="a")])
     events = log.events()
     assert [e["type"] for e in events].count("calibration") == 1
-    assert next(e for e in events if e["type"] == "drift_check")["status"] == 0
+    assert next(e for e in events if e["type"] == "drift_check")["drift_status"] == 0
     assert next(e for e in events if e["type"] == "session_start")["tracker"] == {"backend": "test"}
 
 
@@ -615,3 +617,34 @@ def test_a_marker_sink_without_send_is_refused_before_the_tracker_connects(
         with pytest.raises(TypeError, match="send"):
             session(wrong)
     session(_Forwarding(NullMarkerSink()))
+
+
+def test_each_event_csv_column_holds_one_kind_of_value(tmp_path: Path) -> None:
+    class _Drifting(NullTracker):
+        """Reports the status of its drift check, as the EyeLink backend does."""
+
+        def drift_correct(self) -> float | None:
+            self.last_drift_status = 0
+            return 0.4
+
+    class _Failing(HeadlessPresenter):
+        def tick(self) -> tuple[float, bool]:
+            raise RuntimeError("display lost")
+
+    log = EventLog(tmp_path / "s.log", key=new_data_key())
+    session = ReadingSession(
+        participant="p", tracker=_Drifting(), presenter=_Failing(), log=log
+    )
+    with pytest.raises(RuntimeError, match="display lost"):
+        session.run([Passage(id="p1", text="a")])
+    with log_to_csv(log, tmp_path / "s.csv").open(encoding="utf-8", newline="") as fh:
+        rows = list(csv.DictReader(fh))
+    # The CSV merges fields by name, so a name shared by two events would put
+    # a drift value and an exception's name in one column.
+    columns = ("status", "error", "drift_status", "exception")
+    assert {column: {row["type"] for row in rows if row[column]} for column in columns} == {
+        "status": {"session_end"},
+        "error": {"drift_check"},
+        "drift_status": {"drift_check"},
+        "exception": {"session_end"},
+    }
