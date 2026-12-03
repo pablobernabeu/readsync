@@ -350,7 +350,9 @@ class _TrialTracker(NullTracker):
         self.calls.append(f"begin {trial_id} {len(areas)}")
 
     def end_trial(self, variables: dict[str, object]) -> None:
-        self.calls.append(f"end {variables['passage']} {variables['condition']}")
+        self.calls.append(
+            f"end {variables['passage']} {variables['condition']} {variables['status']}"
+        )
 
     def drift_correct(self) -> float | None:
         assert not self._recording, "drift check while recording"
@@ -380,9 +382,51 @@ def test_each_passage_is_one_trial_recorded_after_its_drift_check(tmp_path: Path
     ]
     session.run_items(items)
     assert tracker.calls == [
-        "begin p1 3", "drift", "start", "stop", "end p1 high",
-        "begin p2 2", "drift", "start", "stop", "end p2 low",
+        "begin p1 3", "drift", "start", "stop", "end p1 high completed",
+        "begin p2 2", "drift", "start", "stop", "end p2 low completed",
     ]
+
+
+class _DriftFails(_TrialTracker):
+    def drift_correct(self) -> float | None:
+        raise RuntimeError("link lost")
+
+
+class _Interrupted(HeadlessPresenter):
+    def tick(self) -> tuple[float, bool]:
+        raise KeyboardInterrupt
+
+
+@pytest.mark.parametrize(
+    ("tracker_class", "presenter_class", "error", "calls"),
+    [
+        (_DriftFails, HeadlessPresenter, RuntimeError, ["begin p1 3", "end p1 high aborted"]),
+        (
+            _TrialTracker,
+            _Interrupted,
+            KeyboardInterrupt,
+            ["begin p1 3", "drift", "start", "stop", "end p1 high aborted"],
+        ),
+    ],
+    ids=["drift check", "passage"],
+)
+def test_a_trial_that_stops_early_is_still_closed_as_aborted(
+    tmp_path: Path,
+    tracker_class: type[_TrialTracker],
+    presenter_class: type[HeadlessPresenter],
+    error: type[BaseException],
+    calls: list[str],
+) -> None:
+    tracker = tracker_class()
+    log = EventLog(tmp_path / "s.log", key=new_data_key())
+    session = ReadingSession(
+        participant="p", tracker=tracker, presenter=presenter_class(), log=log
+    )
+    with pytest.raises(error):
+        session.run_items([StimulusItem(passage=Passage(id="p1", text="a b c"), condition="high")])
+    assert tracker.calls == calls
+    # Closing the trial leaves the error that stopped the session on record.
+    assert log.events()[-1]["exception"] == error.__name__
 
 
 def test_session_events_carry_the_session_clock_and_a_completion_status(

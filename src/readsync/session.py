@@ -399,25 +399,34 @@ class ReadingSession:
 
         The order follows SR Research's trial structure: the trial is opened,
         the drift check runs while the tracker is idle, recording covers the
-        passage only, and the trial is closed after the questions.
+        passage only, and the trial is closed after the questions. An item that
+        stops early has its trial closed at once. The trial's variables include
+        its ``status``, which is ``completed``, or ``aborted`` for an item that
+        stopped early.
         """
         passage = item.passage
         begin_trial = getattr(self.tracker, "begin_trial", None)
+        end_trial = getattr(self.tracker, "end_trial", None)
         if begin_trial is not None:
             begin_trial(passage.id, areas)
-        if item.question_position == "before":
-            self._show_prompts(item)
-        self._drift_check(passage.id)
-        self.tracker.start_recording()
+        status = "aborted"
         try:
-            self._run_passage(passage, item.regions, areas)
+            if item.question_position == "before":
+                self._show_prompts(item)
+            self._drift_check(passage.id)
+            self.tracker.start_recording()
+            try:
+                self._run_passage(passage, item.regions, areas)
+            finally:
+                self.tracker.stop_recording()
+                self.log.sync()
+            self._ask_questions(item)
+            status = "completed"
         finally:
-            self.tracker.stop_recording()
-            self.log.sync()
-        self._ask_questions(item)
-        end_trial = getattr(self.tracker, "end_trial", None)
-        if end_trial is not None:
-            end_trial({"passage": passage.id, "condition": item.condition})
+            # A trial that was opened is closed whatever happened, so the
+            # tracker's data file never holds a trial without its result.
+            if end_trial is not None:
+                end_trial({"passage": passage.id, "condition": item.condition, "status": status})
 
     def _run(self, items: list[StimulusItem]) -> SessionResult:
         if len(self.log):
