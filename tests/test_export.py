@@ -85,3 +85,17 @@ def test_lists_are_exported_as_json(tmp_path: Path) -> None:
     with out.open(encoding="utf-8", newline="") as fh:
         row = next(csv.DictReader(fh))
     assert json.loads(row["planned"]) == ["p1", "p 2"]
+
+
+def test_a_layout_that_evaluates_as_false_is_still_used() -> None:
+    from readsync.export import interest_area_rows
+    from readsync.text import FixedWidthLayout, Passage
+
+    class _Falsy(FixedWidthLayout):
+        def __bool__(self) -> bool:
+            return False
+
+    # Only a missing layout is replaced by the default.
+    layout = _Falsy(char_width=20)
+    row = interest_area_rows([Passage(id="p1", text="cat")], layout)[0]
+    assert (row["x1"], row["x2"]) == (layout.x0, layout.x0 + 3 * 20)

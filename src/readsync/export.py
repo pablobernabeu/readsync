@@ -80,7 +80,7 @@ def interest_area_rows(
     overlapping regions lists them all, joined by ``|`` in annotation order.
     ``line`` counts from 0, as ``word`` does.
     """
-    layout = layout or FixedWidthLayout()
+    layout = layout if layout is not None else FixedWidthLayout()
     rows: list[dict[str, Any]] = []
     for item in items:
         passage = item.passage if isinstance(item, StimulusItem) else item
