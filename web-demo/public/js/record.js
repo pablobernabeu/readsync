@@ -78,18 +78,24 @@ export class ReadingRecorder {
 
   // Takes one frame as the detection loop delivers it: its signals, or null,
   // frameTime, the time at which the camera captured it, or undefined when no
-  // frame arrived, and failed, set when detection failed. Also takes the current
-  // time, the window's size in pixels and whether the window has moved since
-  // calibration. Every frame gives a gaze row. Returns the events to log, the
-  // dot to draw as normalised coordinates (or null), whether the dot is valid,
-  // the index of the word to highlight (or -1) and the note to show.
+  // frame arrived, and failed, set when detection failed. A delivery without a
+  // frame carries since, the time of the delivery before it. Also takes the
+  // current time, the window's size in pixels and whether the window has moved
+  // since calibration. Every frame gives a gaze row. Returns the events to log,
+  // the dot to draw as normalised coordinates (or null), whether the dot is
+  // valid, the index of the word to highlight (or -1) and the note to show.
   //
   // A frame captured before the sentence was put on the page shows the previous
-  // screen, and one captured before the last logged row would put the rows out
+  // screen. A frame that reaches the page more than 250 ms after its capture can
+  // fall behind a row for a missing frame, and logging it would put the rows out
   // of time order. Both are dropped, and null is returned.
   frame(delivered, { now, width, height, resized }) {
     const { signal, frameTime } = delivered;
-    const at = frameTime ?? now;
+    // A row for a missing frame is stamped when the gap began, at the delivery
+    // before it, so that a frame captured during the gap and processed after the
+    // row still follows it. A gap that began before the sentence starts at the
+    // onset.
+    const at = frameTime ?? Math.max(this.latest, delivered.since ?? now);
     if (at < this.latest) return null;
     this.latest = at;
     const t = (at - this.origin) / 1000;

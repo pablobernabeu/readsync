@@ -154,11 +154,32 @@ test("gaze beyond the edge of the window is invalid", () => {
   assert.equal(shown.note, "your gaze is off the window");
 });
 
-test("a frame captured before a row for a missing frame is dropped", () => {
+// The watchdog's delivery when no frame has arrived since the delivery at since,
+// handled by the page at now.
+function noFrame(recorder, since, now) {
+  return recorder.frame({ signal: null, frameTime: undefined, since }, { now, ...WINDOW });
+}
+
+test("a row for a missing frame is stamped when the gap began", () => {
   const recorder = reading();
-  recorder.frame({ signal: null, frameTime: undefined }, { now: ORIGIN + 2000, ...WINDOW });
-  assert.equal(show(recorder, 1.98, signal(...centre(0))), null);
-  assert.equal(show(recorder, 2.01, signal(...centre(0))).events[0].t, 2.01);
+  show(recorder, 1, signal(...centre(0)));
+  const gap = noFrame(recorder, ORIGIN + 1040, ORIGIN + 1300);
+  assert.deepEqual(gap.events, [{ type: "gaze", t: 1.04, valid: false, detail: "no frame" }]);
+  // A frame captured during the gap and processed after the row is still logged.
+  assert.equal(show(recorder, 1.25, signal(...centre(0))).events[0].t, 1.25);
+});
+
+test("a gap that began before the sentence is stamped at the onset", () => {
+  const gap = noFrame(reading(), ORIGIN + 200, ORIGIN + 700);
+  assert.equal(gap.events[0].t, 0.5);
+});
+
+test("a frame that falls behind a row for a missing frame is dropped", () => {
+  const recorder = reading();
+  show(recorder, 1, signal(...centre(0)));
+  noFrame(recorder, ORIGIN + 1040, ORIGIN + 1300);
+  const late = { signal: signal(...centre(0)), frameTime: ORIGIN + 1020 };
+  assert.equal(recorder.frame(late, { now: ORIGIN + 1310, ...WINDOW }), null);
 });
 
 test("the gaze counts give the share of valid rows", () => {
