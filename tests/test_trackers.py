@@ -12,6 +12,7 @@ from __future__ import annotations
 import importlib.util
 import re
 import sys
+import warnings
 from pathlib import Path
 from typing import Any
 
@@ -64,6 +65,21 @@ def test_null_tracker_is_silent_until_recording() -> None:
     assert sample is not None and sample.valid
     tracker.stop_recording()
     assert tracker.poll(0.2) is None
+
+
+def test_null_tracker_warns_that_it_ignores_a_rate() -> None:
+    with pytest.warns(DeprecationWarning, match="ignores rate_hz"):
+        tracker = NullTracker(rate_hz=10)
+    tracker.start_recording()
+    # A sample at every poll: the presenter's frame rate sets the rate.
+    assert sum(tracker.poll(i / 60) is not None for i in range(60)) == 60
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        NullTracker(width=800, height=600)
+
+
+def test_null_tracker_describes_its_gaze_as_synthetic() -> None:
+    assert NullTracker().describe() == {"backend": "null", "synthetic": True}
 
 
 def test_eyelink_connect_without_pylink_raises_clearly(monkeypatch: pytest.MonkeyPatch) -> None:

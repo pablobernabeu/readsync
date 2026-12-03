@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import math
 import re
+import warnings
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -93,14 +94,31 @@ class NullTracker:
     """A hardware-free tracker that returns deterministic synthetic gaze.
 
     It traces a slow left-to-right sweep so that sessions, logging and export can
-    be exercised end to end without a device. It is for development and testing
-    only and must never be used to collect research data.
+    be exercised end to end without a device. It returns a sample at every poll
+    while recording, so its rate is the presenter's frame rate. It is for
+    development and testing only and must never be used to collect research data.
+
+    Parameters
+    ----------
+    width, height:
+        The frame, in pixels, in which the synthetic gaze moves.
+    rate_hz:
+        Deprecated and ignored, because the presenter's frame rate sets the
+        rate. Passing it issues a ``DeprecationWarning``.
     """
 
-    def __init__(self, *, width: int = 1920, height: int = 1080, rate_hz: int = 60) -> None:
+    def __init__(
+        self, *, width: int = 1920, height: int = 1080, rate_hz: int | None = None
+    ) -> None:
+        if rate_hz is not None:
+            warnings.warn(
+                "NullTracker ignores rate_hz: it returns a sample at every poll while "
+                "recording, so its rate is the presenter's frame rate. Leave rate_hz out.",
+                DeprecationWarning,
+                stacklevel=2,
+            )
         self.width = width
         self.height = height
-        self.rate_hz = rate_hz
         self._recording = False
 
     def connect(self) -> None:
@@ -124,6 +142,11 @@ class NullTracker:
 
     def close(self) -> None:
         return None
+
+    def describe(self) -> dict[str, object]:
+        """The settings the session records with its start, which mark the gaze
+        as synthetic."""
+        return {"backend": "null", "synthetic": True}
 
 
 _EDF_STEM = re.compile(r"[A-Za-z0-9][A-Za-z0-9_]{0,7}")
