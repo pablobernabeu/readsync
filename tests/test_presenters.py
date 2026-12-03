@@ -477,6 +477,14 @@ def test_a_quit_key_cannot_also_advance_or_answer(key: str) -> None:
         PsychoPyPresenter(quit_keys=("escape", key))
 
 
+def test_a_string_of_keys_is_refused() -> None:
+    # ("escape") without its comma is a string, whose letters would be keys.
+    with pytest.raises(TypeError, match=r"quit_keys must be a tuple .* \('escape',\)"):
+        PsychoPyPresenter(quit_keys="escape")  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match=r"advance_keys must be a tuple .* \('space',\)"):
+        PsychoPyPresenter(advance_keys="space")  # type: ignore[arg-type]
+
+
 def test_describe_records_the_quit_keys() -> None:
     assert PsychoPyPresenter(quit_keys=("q",)).describe()["quit_keys"] == ["q"]
     assert PsychoPyPresenter().describe()["quit_keys"] == ["escape"]

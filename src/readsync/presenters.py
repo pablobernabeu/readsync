@@ -53,7 +53,8 @@ class PsychoPyPresenter:
         height. Use :meth:`check_layout` to confirm that the font's character
         width at this height matches the layout's ``char_width``.
     advance_keys:
-        Keys that end a passage. Defaults to the space bar.
+        Keys that end a passage, as a tuple of PsychoPy key names. Defaults to
+        the space bar. A string raises ``TypeError``, as for ``quit_keys``.
     quit_keys:
         Keys that stop the session during a passage, a prompt or a question by
         raising :class:`readsync.session.SessionAborted`. The session then
@@ -61,7 +62,9 @@ class PsychoPyPresenter:
         Defaults to Escape. Keys pressed during calibration and the drift
         checks go to the tracker, and the presenter clears them before each
         screen, so they do not stop the session. A key that also advances or
-        answers a question raises ``ValueError``.
+        answers a question raises ``ValueError``. A string, such as
+        ``("escape")`` without its comma, raises ``TypeError``, because each
+        of its letters would be taken for a key.
     background, text_color:
         Colours, named or as PsychoPy colour values.
     monitor:
@@ -88,6 +91,9 @@ class PsychoPyPresenter:
         self.size = size
         self.fullscreen = fullscreen
         self.font = font
+        for name, keys in (("advance_keys", advance_keys), ("quit_keys", quit_keys)):
+            if isinstance(keys, str):
+                raise TypeError(f"{name} must be a tuple of key names, such as ({keys!r},)")
         clash = sorted(set(quit_keys) & {*advance_keys, "y", "n"})
         if clash:
             raise ValueError(
