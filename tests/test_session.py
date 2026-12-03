@@ -28,7 +28,7 @@ def test_headless_session_records_an_auditable_log(tmp_path: Path) -> None:
     # so the run produces region-entry events as a real reading session would.
     session = ReadingSession(
         participant="p-anon-01",
-        tracker=NullTracker(width=1920, height=1080, rate_hz=30),
+        tracker=NullTracker(width=1920, height=1080),
         presenter=HeadlessPresenter(seconds_per_passage=0.5, rate_hz=30),
         log=log,
         marker_sink=markers,
@@ -136,7 +136,7 @@ def _annotated_session(
     tmp_path: Path, *, question_position: str = "after"
 ) -> tuple[ReadingSession, EventLog, _CheckedTracker]:
     log = EventLog(tmp_path / "s.log", key=new_data_key())
-    tracker = _CheckedTracker(width=1920, height=1080, rate_hz=30)
+    tracker = _CheckedTracker(width=1920, height=1080)
     session = ReadingSession(
         participant="p-anon-03",
         tracker=tracker,
@@ -289,7 +289,7 @@ def test_gaze_word_and_region_events_carry_the_samples_own_clock(tmp_path: Path)
     )
     ReadingSession(
         participant="p-anon-05",
-        tracker=_OwnClockTracker(width=1920, height=1080, rate_hz=30),
+        tracker=_OwnClockTracker(width=1920, height=1080),
         presenter=HeadlessPresenter(seconds_per_passage=2.5, rate_hz=30),
         log=log,
         layout=FixedWidthLayout(

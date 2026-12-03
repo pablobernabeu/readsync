@@ -19,7 +19,7 @@ def _recorded_log(tmp_path: Path) -> EventLog:
     log = EventLog(tmp_path / "s.log", key=new_data_key())
     session = ReadingSession(
         participant="p-anon-q",
-        tracker=NullTracker(width=1920, height=1080, rate_hz=30),
+        tracker=NullTracker(width=1920, height=1080),
         presenter=HeadlessPresenter(seconds_per_passage=1.0, rate_hz=30),
         log=log,
         layout=FixedWidthLayout(
