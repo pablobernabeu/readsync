@@ -39,10 +39,11 @@ that implements ``drift_correct`` is checked before each passage, and checked
 again for as long as it sets ``repeat_drift_check``. One that implements
 ``begin_trial`` and ``end_trial`` is told where each trial starts and ends,
 which is how the EyeLink data file receives its trial and interest-area
-messages. ``end_trial`` receives the trial's variables: the passage, its
-condition and pair, the target word's interest-area number, which is its index
-plus one, and the trial's status. Backends without these methods run without
-them.
+messages. ``end_trial`` receives the trial's variables: the passage, the
+trial's condition and pair, the target word's interest-area number and the
+trial's status. The interest-area number is the word's index plus one, as Data
+Viewer numbers interest areas from 1. Backends without these methods run
+without them.
 """
 
 from __future__ import annotations
@@ -85,10 +86,11 @@ class SessionAborted(RuntimeError):
     """Raised by a presenter when the experimenter stops the session.
 
     The session then closes as it does after any other error. Recording
-    stops, the open trial is closed as aborted, ``session_end`` is logged with
-    the status ``aborted`` and the exception ``SessionAborted``, and the
-    tracker and the presenter are closed, which for the EyeLink receives the
-    data file. The exception is then raised again for the script to handle.
+    stops if it was running, and the open trial is closed as aborted.
+    ``session_end`` is logged with the status ``aborted`` and the exception
+    ``SessionAborted``. The tracker and the presenter are closed, and the
+    EyeLink's data file is received as the tracker closes. The exception is
+    then raised again for the script to handle.
     """
 
 
@@ -147,8 +149,9 @@ class HeadlessPresenter:
     question id, defaulting to yes, so response handling is testable end to end.
     With ``abort_after_s``, the first frame, prompt or question that begins once
     the virtual clock has reached that many seconds raises
-    :class:`SessionAborted`, as an experimenter's quit key does on a screen, so
-    that a script's handling of a stopped session can be tested.
+    :class:`SessionAborted`, as an experimenter's quit key does on a screen. A
+    script's handling of a stopped session can then be tested without a
+    display.
     """
 
     def __init__(

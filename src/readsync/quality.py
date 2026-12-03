@@ -77,8 +77,8 @@ class QualityReport:
     ``aborted``, or ``None`` when the log has no closing event, as after a crash
     that left the log cut short. ``n_planned`` is the number of passages the
     session set out to present. ``observed_rate_hz`` is the rate of new samples
-    over the recorded passages, and ``sample_loss`` is the share of the samples
-    expected over those passages that did not arrive as new samples, with the
+    over the recorded passages. Over those passages, ``sample_loss`` is the
+    share of the expected samples that did not arrive as new samples, with the
     samples expected as in :class:`PassageQuality`. Without
     ``expected_rate_hz``, it covers only the passages with a ``sample_loss``
     of their own, so a passage whose offset never arrived is left out.
@@ -121,12 +121,12 @@ def _expected_samples(duration: float, rate_hz: float) -> float:
 def _refuse_low_rate(passages: list[PassageQuality], rate_hz: float) -> None:
     """Raise ``ValueError`` when a passage shows ``rate_hz`` to be too low.
 
-    The loss is clamped at zero, because frame times jitter around the nominal
-    rate, so a rate below the one at which new samples arrived would report no
-    loss whatever was lost. A passage with more new samples than the rate
-    allows shows that the rate is too low. The allowance adds 2% to the rate,
-    for a display that runs slightly fast, and one sample, for the timing of a
-    short passage's first and last frames.
+    Frame times jitter around the nominal rate, so the loss is clamped at
+    zero. A rate below the one at which new samples arrived would therefore
+    report no loss, whatever was lost. A passage with more new samples than
+    the rate allows shows that the rate is too low. The allowance adds 2% to
+    the rate, for a display that runs slightly fast, and one sample, for the
+    timing of a short passage's first and last frames.
     """
     for p in passages:
         new = p.n_samples - p.n_stale
