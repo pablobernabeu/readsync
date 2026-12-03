@@ -87,8 +87,8 @@ packages = ["src/readsync"]
 # Files written elsewhere in the working tree therefore stay out of it, such as the
 # MediaPipe runtime and model that the browser demo fetches. Only the demo's own
 # .gitignore excludes those, and hatchling reads only the top-level one, whose rules
-# keep EyeLink files, logs and the data/ and export/ folders out of the listed
-# folders. From the demo, it takes the README, which the main README links to, and
+# keep EyeLink files, logs, key files and the data/, export/ and keys/ folders out of
+# the listed folders. From the demo, it takes the README, which the main README links to, and
 # the gaze code with its tests. It also takes the copy of the frequency set, which a
 # Python test compares with the package's copy, and the asset manifest, which a
 # Python test compares with the webcam module's model URL and digest.
