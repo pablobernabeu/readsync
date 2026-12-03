@@ -136,7 +136,7 @@ SUBTLEX_US_CITATION = (
     "SUBTLEX-US, freely available data included in wordfreq: Brysbaert, M., & New, B. "
     "(2009). Moving beyond Kučera and Francis: A critical evaluation of current word "
     "frequency norms and the introduction of a new and improved word frequency "
-    "measure for American English. Behavior Research Methods, 41(4), 977-990. "
+    "measure for American English. Behavior Research Methods, 41(4), 977–990. "
     "https://doi.org/10.3758/BRM.41.4.977"
 )
 OPENSUBTITLES_CREDIT = (
@@ -144,22 +144,21 @@ OPENSUBTITLES_CREDIT = (
     "OpenSubtitles project, http://www.opensubtitles.org/"
 )
 SUBTLEX_CITATION = (
-    "Frequencies: SUBTLEX-UK (van Heuven, Mandera, Keuleers & Brysbaert, 2014), "
-    "from a locally supplied export."
+    "Frequencies: SUBTLEX-UK (van Heuven et al., 2014), from a locally supplied export."
 )
 CITATION = [
     WORDFREQ_CITATION,
     "Zipf scale and SUBTLEX-UK, freely available data: van Heuven, W. J. B., "
     "Mandera, P., Keuleers, E., & Brysbaert, M. "
     "(2014). SUBTLEX-UK: A new and improved word frequency database for British "
-    "English. Quarterly Journal of Experimental Psychology, 67(6), 1176-1190. "
+    "English. Quarterly Journal of Experimental Psychology, 67(6), 1176–1190. "
     "https://doi.org/10.1080/17470218.2013.850521",
     "Frequency and length effects in reading: Rayner, K. (1998). Eye movements in "
     "reading and information processing: 20 years of research. Psychological "
-    "Bulletin, 124(3), 372-422. https://doi.org/10.1037/0033-2909.124.3.372",
+    "Bulletin, 124(3), 372–422. https://doi.org/10.1037/0033-2909.124.3.372",
     "Frequency effect, updated review: Brysbaert, M., Mandera, P., & Keuleers, E. "
     "(2018). The word frequency effect in word processing: An updated review. "
-    "Current Directions in Psychological Science, 27(1), 45-50. "
+    "Current Directions in Psychological Science, 27(1), 45–50. "
     "https://doi.org/10.1177/0963721417727521",
 ]
 
