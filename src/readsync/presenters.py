@@ -7,8 +7,8 @@ reader advances with a keypress. The experimenter stops the session with Escape.
 PsychoPy is large and platform-sensitive, so it is an optional dependency
 (``pip install "readsync[present]"``) imported only when a window is opened.
 This module therefore imports without PsychoPy or a display. The tests run the
-presenter against a stand-in for PsychoPy, which checks what is drawn before
-each flip and which keys end each screen. Drawing on a real display, where font
+presenter against a stand-in for PsychoPy and check what is drawn before each
+flip and which keys end each screen. Drawing on a real display, where font
 metrics and positions matter, has been run only through the example scripts.
 
 PsychoPy pixel coordinates have their origin at the centre of
@@ -97,8 +97,8 @@ class PsychoPyPresenter:
         clash = sorted(set(quit_keys) & {*advance_keys, "y", "n"})
         if clash:
             raise ValueError(
-                f"{', '.join(clash)} cannot stop the session, because it also advances "
-                "or answers a question"
+                f"{', '.join(clash)} cannot stop the session, because a quit key must "
+                "not also advance a passage or answer a question"
             )
         self.advance_keys = advance_keys
         self.quit_keys = quit_keys
@@ -220,9 +220,9 @@ class PsychoPyPresenter:
         """The frames dropped since :meth:`start_passage`, or ``None`` if unknown.
 
         PsychoPy counts a frame as dropped when it is flipped more than 1.2
-        refresh periods after the previous one. Without a measured refresh rate
-        that period is a guess, so ``None`` is returned, as it is before the
-        first passage.
+        refresh periods after the previous one. Without a measured refresh
+        rate, that period is a guess, so ``None`` is returned, as it is before
+        the first passage.
         """
         if self._win is None or self.refresh_hz is None or self._dropped_at_start is None:
             return None

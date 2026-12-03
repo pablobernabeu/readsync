@@ -16,8 +16,9 @@ PsychoPy 2026.2 needs Python 3.10 to 3.12.
 NullTracker stands in for the eye-tracker, so the example runs on any machine
 with a screen. With an EyeLink, the tracker is an EyeLinkTracker whose
 screen_size matches the window. Open the presenter full screen at the display's
-resolution and pass EyeLinkMarkerSink(tracker) as the marker sink, so that the
-markers reach the data file. To calibrate in the presenter's window, as SR
+resolution, which on a Retina display is the resolution it looks like. Pass
+EyeLinkMarkerSink(tracker) as the marker sink, so that the markers reach the
+data file. To calibrate in the presenter's window, as SR
 Research's PsychoPy examples do, install the psychopy-eyelink-coregraphics
 package from PyPI and give the tracker
 graphics_factory=lambda link: EyeLinkCoreGraphicsPsychoPy(link, presenter.window).

@@ -6,10 +6,10 @@ does not depend on a particular device and runs with no hardware at all.
 ``NullTracker`` produces synthetic gaze for development and tests and must never
 be used to collect data. ``EyeLinkTracker`` drives an SR Research EyeLink through
 pylink, following SR Research's documented call sequence. A whole session runs
-in pylink's dummy mode, which skips calibration and the drift check as SR
-Research's examples do, while calibration, the drift check and recording still
-have to be validated with a tracker. pylink is imported only when the tracker
-connects, so importing this module never requires it. Other backends, such as
+in pylink's dummy mode, in which the backend skips calibration and the drift
+check, as SR Research's examples do. Calibration, the drift check and recording
+still have to be validated with a tracker. pylink is imported only when the
+tracker connects, so importing this module never requires it. Other backends, such as
 the webcam tracker in ``readsync.webcam``, implement the same protocol.
 """
 
@@ -275,9 +275,10 @@ class EyeLinkTracker:
     It follows the documented pylink call sequence for configuration,
     calibration, link sampling and the data-file transfer. Its calls are tested
     against stand-ins for pylink. Where pylink is installed, a test also runs a
-    whole session in pylink's dummy mode. Dummy mode skips calibration and the
-    drift check, as SR Research's examples do, so calibration, the drift check
-    and recording with a tracker have not yet been validated.
+    whole session in pylink's dummy mode. In dummy mode, the backend skips
+    calibration and the drift check, as SR Research's examples do, so
+    calibration, the drift check and recording with a tracker have not yet
+    been validated.
 
     pylink is imported lazily in :meth:`connect`, so importing this module never
     requires the SDK. The Host PC is reached over a dedicated Ethernet link at
@@ -300,8 +301,8 @@ class EyeLinkTracker:
         The Host PC address. The SR Research default is ``100.1.1.1``.
     sample_rate:
         Samples per second requested from the tracker, for example 1000.
-        :meth:`connect` raises ``RuntimeError`` when the tracker refuses the
-        rate, as it does any other setting it refuses.
+        :meth:`connect` raises ``RuntimeError`` when the tracker returns an
+        error for this or any other setting.
     calibration:
         The calibration layout, for example ``HV9`` for nine points or ``HV5``.
     screen_size:
@@ -324,9 +325,9 @@ class EyeLinkTracker:
     graphics:
         A ready-made calibration graphics environment. Without either this or
         ``graphics_factory``, pylink's built-in SDL graphics are used. They need
-        SDL2 libraries that pylink's wheels do not include, which the EyeLink
-        Developers Kit installs, and they draw in a full-screen window of their
-        own that stays open until :meth:`close`.
+        SDL2 libraries, which pylink's wheels do not include and the EyeLink
+        Developers Kit installs. They draw in a full-screen window of their
+        own, which stays open until :meth:`close`.
     graphics_factory:
         Called with the connected pylink ``EyeLink`` object to build the
         calibration graphics, because SR Research's PsychoPy graphics class needs
@@ -416,10 +417,10 @@ class EyeLinkTracker:
     def connect(self) -> None:
         """Connect to the Host PC, open the data file and configure the tracker.
 
-        Raises ``FileExistsError`` before the Host PC is reached when an earlier
-        session's local data file or interest-area sets already use this
-        session's names, and ``RuntimeError`` when the tracker cannot open the
-        data file or refuses a setting.
+        Raises ``FileExistsError`` when an earlier session's local data file or
+        interest-area sets already use this session's names, before the Host PC
+        is reached. Raises ``RuntimeError`` when the tracker cannot open the
+        data file or returns an error for a setting.
         """
         try:
             import pylink
@@ -712,7 +713,7 @@ class EyeLinkTracker:
         PC, so that the session can be run again under the same names. Even
         when the transfer fails, the link is closed and the calibration
         graphics are released. The error still propagates, and the data file
-        stays on the Host PC under ``edf_name``. In dummy mode no file is
+        stays on the Host PC under ``edf_name``. In dummy mode, no file is
         fetched. Closing a tracker that is not connected does nothing.
         """
         if self._link is None:
