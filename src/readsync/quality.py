@@ -171,21 +171,25 @@ def session_quality(
     """Compute a :class:`QualityReport` from a session's events.
 
     ``events`` is the verified list from :meth:`readsync.storage.EventLog.events`
-    or :func:`log_quality`. Gaze samples are grouped by the passage being read,
-    using the passage onset and offset events, so between-passage intervals do
-    not count as loss, while missing samples anywhere within a passage do. A
-    passage whose offset never arrived, from a crashed or aborted session, is
-    still reported, marked incomplete. ``expected_rate_hz`` must be a positive
-    rate when given. The session polls the tracker once per display frame, so
-    pass the lower of the display's refresh rate and the rate at which the
-    tracker delivers new samples. For an EyeLink that samples faster than the
-    display refreshes, that is the refresh rate. For a ``WebcamTracker``, it is
-    the lowest of the refresh rate, the tracker's ``max_rate_hz`` and the
-    camera's frame rate. A rate below the one at which any passage received new
-    samples raises ``ValueError``, because that passage's loss would otherwise
-    read as zero. Heavy loss can still hide a rate that is too low, since the
-    new samples then arrive more slowly than the true rate, so measure the rate
-    on the display used.
+    or :func:`log_quality`, from one session. Events that hold more than one
+    ``session_start`` raise ``ValueError``, so a session that crashed and its
+    restart, which the session logs to separate files, are reported separately.
+    Gaze samples are grouped by the passage being read, using the passage onset
+    and offset events, so between-passage intervals do not count as loss, while
+    missing samples anywhere within a passage do. A passage whose offset never
+    arrived, from a crashed or aborted session, is still reported, marked
+    incomplete.
+
+    ``expected_rate_hz`` must be a positive rate when given. The session polls
+    the tracker once per display frame, so pass the lower of the display's
+    refresh rate and the rate at which the tracker delivers new samples. For an
+    EyeLink that samples faster than the display refreshes, that is the refresh
+    rate. For a ``WebcamTracker``, it is the lowest of the refresh rate, the
+    tracker's ``max_rate_hz`` and the camera's frame rate. A rate below the one
+    at which any passage received new samples raises ``ValueError``, because
+    that passage's loss would otherwise read as zero. Heavy loss can still hide
+    a rate that is too low, since the new samples then arrive more slowly than
+    the true rate, so measure the rate on the display used.
     """
     if expected_rate_hz is not None and expected_rate_hz <= 0:
         raise ValueError("expected_rate_hz must be positive when given")
@@ -201,9 +205,18 @@ def session_quality(
     current: str | None = None
     onset = 0.0
     gaze: list[dict[str, Any]] = []
+    started = False
     for event in events:
         kind = event.get("type")
         if kind == "session_start":
+            # A report headed by one session's identifier, status and plan
+            # would misdescribe the passages of another.
+            if started:
+                raise ValueError(
+                    "the events hold more than one session, so report each session's "
+                    "log separately"
+                )
+            started = True
             participant = str(event.get("participant"))
             session = event.get("session")
             planned = event.get("planned")

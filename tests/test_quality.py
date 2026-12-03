@@ -271,3 +271,20 @@ def test_a_passage_left_open_by_the_next_onset_is_reported_incomplete() -> None:
     report = session_quality(events)
     assert [(p.passage, p.complete) for p in report.passages] == [("p1", False), ("p2", True)]
     assert report.n_samples == 1
+
+
+def test_events_from_two_sessions_are_refused() -> None:
+    # A session that crashed in p2 and its restart, in a log of its own.
+    crashed = [
+        {"type": "session_start", "participant": "p", "session": "s1", "planned": ["p1", "p2"]},
+        {"type": "passage_onset", "t": 0.0, "passage": "p2"},
+    ]
+    restart = [
+        {"type": "session_start", "participant": "p", "session": "s2", "planned": ["p2"]},
+        {"type": "passage_onset", "t": 0.0, "passage": "p2"},
+        {"type": "passage_offset", "t": 1.0, "passage": "p2"},
+        {"type": "session_end", "participant": "p", "session": "s2", "status": "completed"},
+    ]
+    with pytest.raises(ValueError, match="more than one session"):
+        session_quality(crashed + restart)
+    assert session_quality(restart).session == "s2"
