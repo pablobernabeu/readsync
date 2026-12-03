@@ -22,6 +22,7 @@ from .markers import (
     MarkerSink,
     MultiMarkerSink,
     NullMarkerSink,
+    TTLMarkerSink,
     check_trigger_codes,
 )
 from .presenters import PsychoPyPresenter
@@ -112,6 +113,7 @@ __all__ = [
     "LSLMarkerSink",
     "EyeLinkMarkerSink",
     "LSLCodeSink",
+    "TTLMarkerSink",
     "TRIGGER_KEYWORD",
     "CODED_LABELS",
     "DEFAULT_TRIGGER_CODES",

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import inspect
 import re
+import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
@@ -28,6 +29,7 @@ __all__ = [
     "MarkerSink",
     "MultiMarkerSink",
     "NullMarkerSink",
+    "TTLMarkerSink",
     "check_trigger_codes",
 ]
 
@@ -261,6 +263,74 @@ class LSLCodeSink(LSLMarkerSink):
             self._outlet.push_sample([marker.code])
 
 
+def _wait_until(deadline: float) -> None:
+    """Wait until ``time.perf_counter()`` reaches ``deadline``."""
+    # time.sleep can return later than asked, by an amount that Python's
+    # documentation leaves open, and a pulse lasts only a few milliseconds.
+    while time.perf_counter() < deadline:
+        pass
+
+
+class TTLMarkerSink:
+    """Send the trigger code of each coded marker as a pulse on a parallel port.
+
+    ``port`` is anything with a ``setData(int)`` method that sets the port's
+    eight data lines, such as ``psychopy.parallel.ParallelPort``. The sink sets
+    the lines to 0 when it is created, so they start at rest and a port that
+    cannot be written fails before the session starts. For each marker with a
+    code, the sink waits until the lines have rested at 0 for at least
+    ``pulse_s`` seconds, sets them to the code, holds them for at least
+    ``pulse_s`` and sets them back to 0, even when the wait is interrupted. A
+    marker without a code sends nothing.
+
+    The sink waits in the session's thread, so each coded marker holds up the
+    display loop by about ``pulse_s``. In a :class:`MultiMarkerSink`, it must
+    come last, after the EyeLink sink, or its wait would delay the sinks after
+    it. A pulse must last long enough for the slowest device that records the
+    lines to sample it, and the default of 10 ms spans two sampling intervals
+    of EEG recorded at 200 Hz. ``pulse_s`` must be greater than 0 and less
+    than 1, and any other value raises ``ValueError``. A port without
+    ``setData`` raises ``TypeError``.
+
+    The sink has been tested against a stand-in port only, and its pulse
+    timing on hardware has not been measured.
+    """
+
+    def __init__(self, port: Any, *, pulse_s: float = 0.01) -> None:
+        if not callable(getattr(port, "setData", None)):
+            raise TypeError(
+                "port must have a setData method, as psychopy.parallel.ParallelPort "
+                f"has, got {port!r}"
+            )
+        # A pulse of a second or more would stop the display for as long at every
+        # coded marker, and such a value is most likely a number of milliseconds.
+        if not isinstance(pulse_s, (int, float)) or not 0 < pulse_s < 1:
+            raise ValueError(
+                "pulse_s must be a duration in seconds, greater than 0 and less than 1, "
+                f"got {pulse_s!r}"
+            )
+        self._port = port
+        self._pulse_s = float(pulse_s)
+        port.setData(0)
+        self._ready_at = time.perf_counter() + self._pulse_s
+
+    @property
+    def pulse_s(self) -> float:
+        """The shortest time, in seconds, for which each code and each rest is held."""
+        return self._pulse_s
+
+    def send(self, marker: Marker) -> None:
+        if marker.code is None:
+            return
+        _wait_until(self._ready_at)
+        self._port.setData(marker.code)
+        try:
+            _wait_until(time.perf_counter() + self._pulse_s)
+        finally:
+            self._port.setData(0)
+            self._ready_at = time.perf_counter() + self._pulse_s
+
+
 class EyeLinkMarkerSink:
     """Route markers into the EyeLink data file for eye-record synchronisation.
 
@@ -286,6 +356,13 @@ class EyeLinkMarkerSink:
             self._tracker.send_message(f"{TRIGGER_KEYWORD} {marker.code}")
 
 
+def _pulses(sink: object) -> bool:
+    """Whether ``sink`` sends pulses, as a ``TTLMarkerSink`` or through one."""
+    if isinstance(sink, TTLMarkerSink):
+        return True
+    return isinstance(sink, MultiMarkerSink) and any(_pulses(inner) for inner in sink.sinks)
+
+
 class MultiMarkerSink:
     """Send each marker to several sinks, in the order given.
 
@@ -296,6 +373,12 @@ class MultiMarkerSink:
     slightly later. Put the stream whose timing matters most first. Anything
     without a ``send`` method, and a sink class whose ``send`` is not a static
     or class method, raises ``TypeError`` here, before a session starts.
+
+    A :class:`TTLMarkerSink` must nonetheless come last, on its own or inside
+    another ``MultiMarkerSink``. It returns only once its pulse has ended, so
+    every later sink would receive each coded marker at least a pulse later, a
+    constant delay that EYE-EEG's synchronisation cannot correct. One placed
+    earlier raises ``ValueError``.
     """
 
     def __init__(self, *sinks: MarkerSink) -> None:
@@ -303,6 +386,11 @@ class MultiMarkerSink:
             raise ValueError("MultiMarkerSink needs at least one sink")
         for sink in sinks:
             _check_sink(sink, "each sink")
+        if any(_pulses(sink) for sink in sinks[:-1]):
+            raise ValueError(
+                "a TTLMarkerSink must be the last sink, because the sinks after it "
+                "would receive each coded marker only once its pulse had ended"
+            )
         self.sinks: tuple[MarkerSink, ...] = sinks
 
     def send(self, marker: Marker) -> None:

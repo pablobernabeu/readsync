@@ -1,18 +1,21 @@
 """Tests of the trigger codes, the sinks that send them and EYE-EEG's reading of them.
 
-The EyeLink and pylsl are replaced by stand-ins that record each call and
-refuse what the real ones refuse. One test sends codes through a real Lab
-Streaming Layer outlet where pylsl is installed.
+The parallel port, pylsl and the EyeLink are replaced by stand-ins that record
+each call and refuse what the real ones refuse. One test sends codes through a
+real Lab Streaming Layer outlet where pylsl is installed. The timing of the
+pulses on hardware cannot be tested here.
 """
 
 from __future__ import annotations
 
 import enum
 import re
+import struct
 import sys
 import time
 import types
 import uuid
+from itertools import pairwise
 
 import pytest
 
@@ -25,6 +28,9 @@ from readsync.markers import (
     LSLCodeSink,
     LSLMarkerSink,
     Marker,
+    MultiMarkerSink,
+    NullMarkerSink,
+    TTLMarkerSink,
     check_trigger_codes,
 )
 from readsync.security import NetworkGuard
@@ -34,6 +40,21 @@ from readsync.security import NetworkGuard
 _EYE_EEG = re.compile(r"MSG\s(\d+)\s+" + TRIGGER_KEYWORD + r"\s?(\d+)")
 
 Calls = list[tuple[str, object, float]]
+
+
+class _Port:
+    """Stands in for psychopy.parallel.ParallelPort, recording each call's time.
+
+    PsychoPy documents ``setData`` as presenting one unsigned byte on the data
+    lines, so the stand-in refuses any other value, through ``struct.pack``.
+    """
+
+    def __init__(self, calls: Calls | None = None) -> None:
+        self.calls: Calls = calls if calls is not None else []
+
+    def setData(self, data: int) -> None:  # PsychoPy's name for the method
+        struct.pack("B", data)
+        self.calls.append(("set", data, time.perf_counter()))
 
 
 class _Tracker:
@@ -211,10 +232,91 @@ def test_the_code_stream_delivers_codes_through_a_real_outlet() -> None:
         inlet.close_stream()
 
 
+def test_the_ttl_sink_holds_each_code_and_each_rest_for_the_pulse() -> None:
+    port = _Port()
+    sink = TTLMarkerSink(port, pulse_s=0.002)
+    assert _values(port.calls) == [0]  # the lines rest from the start
+    sink.send(Marker("word_enter", 0.0, {"passage": "p1", "word": 3}))
+    assert _values(port.calls) == [0]  # a marker without a code sends nothing
+    sink.send(Marker("passage_onset", 0.0, {"passage": "p1"}, code=10))
+    sink.send(Marker("passage_offset", 0.0, {"passage": "p1"}, code=11))
+    assert _values(port.calls) == [0, 10, 0, 11, 0]
+    # Lower bounds only, so that a slow machine cannot fail the test. A
+    # nanosecond is allowed for the rounding of the clock's readings.
+    times = [t for _, _, t in port.calls]
+    assert all(later - earlier >= 0.002 - 1e-9 for earlier, later in pairwise(times))
+
+
+def test_the_ttl_sink_rests_the_lines_when_a_pulse_is_interrupted(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    port = _Port()
+    sink = TTLMarkerSink(port, pulse_s=0.002)
+    waits: list[float] = []
+
+    def interrupted(deadline: float) -> None:
+        waits.append(deadline)
+        if len(waits) == 2:  # the wait while the lines hold the code
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr("readsync.markers._wait_until", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        sink.send(Marker("passage_onset", 0.0, {"passage": "p1"}, code=10))
+    assert _values(port.calls) == [0, 10, 0]
+
+
+@pytest.mark.parametrize(
+    "pulse_s", [0, -0.01, 1, 10, float("nan"), float("inf"), True, "0.01", None]
+)
+def test_the_ttl_sink_refuses_a_pulse_that_is_not_a_fraction_of_a_second(
+    pulse_s: object,
+) -> None:
+    port = _Port()
+    with pytest.raises(ValueError, match="pulse_s must be a duration in seconds"):
+        TTLMarkerSink(port, pulse_s=pulse_s)  # type: ignore[arg-type]
+    assert port.calls == []
+
+
+@pytest.mark.parametrize("port", [0x0378, "/dev/parport0", None])
+def test_the_ttl_sink_refuses_a_port_without_set_data(port: object) -> None:
+    with pytest.raises(TypeError, match="port must have a setData method"):
+        TTLMarkerSink(port)
+
+
+def test_the_eyelink_messages_are_sent_before_the_lines_rise() -> None:
+    calls: Calls = []
+    sink = MultiMarkerSink(
+        EyeLinkMarkerSink(_Tracker(calls)), TTLMarkerSink(_Port(calls), pulse_s=0.001)
+    )
+    sink.send(Marker("passage_onset", 0.0, {"passage": "p1"}, code=10))
+    assert [(kind, value) for kind, value, _ in calls] == [
+        ("set", 0),
+        ("msg", "passage_onset passage=p1"),
+        ("msg", "TRIGGER 10"),
+        ("set", 10),
+        ("set", 0),
+    ]
+
+
+def test_a_ttl_sink_anywhere_but_last_is_refused() -> None:
+    calls: Calls = []
+    eyelink = EyeLinkMarkerSink(_Tracker(calls))
+    ttl = TTLMarkerSink(_Port(calls), pulse_s=0.001)
+    for sinks in (
+        (ttl, eyelink),
+        (MultiMarkerSink(eyelink, ttl), NullMarkerSink()),
+        (ttl, TTLMarkerSink(_Port(), pulse_s=0.001)),
+    ):
+        with pytest.raises(ValueError, match="must be the last sink"):
+            MultiMarkerSink(*sinks)
+    MultiMarkerSink(eyelink, ttl)
+    MultiMarkerSink(NullMarkerSink(), MultiMarkerSink(eyelink, ttl))
+
+
 def test_the_trigger_names_are_exported_by_the_package() -> None:
     for name in (
         "TRIGGER_KEYWORD", "CODED_LABELS", "DEFAULT_TRIGGER_CODES", "check_trigger_codes",
-        "LSLCodeSink",
+        "LSLCodeSink", "TTLMarkerSink",
     ):
         assert name in readsync.__all__
         assert getattr(readsync, name) is getattr(readsync.markers, name)
