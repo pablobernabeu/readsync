@@ -52,8 +52,9 @@ class Region:
     region controls for length and position. ``start`` and ``end`` are word
     indices into the passage, with ``end`` exclusive. ``layer`` names the
     component, as free text agreed per study (the bundled controlled sets use
-    ``vocabulary`` and ``decoding``). ``role`` separates a ``target`` region
-    from its matched ``comparison``.
+    ``vocabulary`` and ``decoding``). ``role`` is ``"target"``, the default, or
+    ``"comparison"``, which marks a region matched to a target region, and the
+    stimulus loader refuses any other value.
     """
 
     id: str

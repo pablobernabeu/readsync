@@ -386,6 +386,50 @@ def test_the_browser_demo_uses_the_bundled_frequency_set() -> None:
             [{"id": "a", "text": "one two", "words": [{"index": 1, "zipf": float("nan")}]}],
             "Zipf value of word 1 must be a finite number or null",
         ),
+        # A misspelt field or role would otherwise fall back silently on its default.
+        (
+            [{"id": "a", "text": "one two",
+              "regions": [{"id": "r", "start": 0, "end": 1, "layer": "x",
+                           "role": "comparision"}]}],
+            "role must be 'target' or 'comparison', got 'comparision'",
+        ),
+        (
+            [{"id": "a", "text": "one two",
+              "regions": [{"id": "r", "start": 0, "end": 1, "layer": "x", "rol": "comparison"}]}],
+            "unknown field 'rol'; did you mean 'role'",
+        ),
+        (
+            [{"id": "a", "text": "one two",
+              "regions": [{"id": "r", "start": 0, "end": 1, "layer": "x", "colour": "red"}]}],
+            "unknown field 'colour'",
+        ),
+        (
+            [{"id": "a", "text": "one two",
+              "region": [{"id": "r", "start": 0, "end": 1, "layer": "x"}]}],
+            "unknown field 'region'; did you mean 'regions'",
+        ),
+        (
+            [{"id": "a", "text": "one two",
+              "questions": [{"text": "Q?", "answer": True, "knd": "inferential"}]}],
+            "unknown field 'knd'; did you mean 'kind'",
+        ),
+        (
+            [{"id": "a", "text": "one two",
+              "questions": [{"text": "Q?", "answer": True, "hint": "x"}]}],
+            "unknown field 'hint'",
+        ),
+        (
+            [{"id": "a", "text": "one two", "question": "Q1?", "answer": True,
+              "questions": [{"text": "Q2?", "answer": False}]}],
+            "not both",
+        ),
+        ([{"id": "a", "text": "one two", "answer": True}], "'answer' is given without"),
+        (
+            [{"id": "a", "text": "one two", "question_position": "before"}],
+            "no questions to show",
+        ),
+        ([{"id": "a", "text": "one two", "regions": ["r"]}], "each region must be an object"),
+        ([{"id": "a", "text": "one two", "questions": ["Q?"]}], "question 1 must be an object"),
     ],
 )
 def test_loader_refuses_inconsistent_items(
@@ -402,6 +446,38 @@ def test_target_word_may_carry_punctuation_in_the_text(tmp_path: Path) -> None:
     item = {"id": "a", "text": "one two.", "target": {"word_index": 1, "word": "two"}}
     path.write_text(json.dumps({"items": [item]}), encoding="utf-8")
     assert load_stimulus_set(path).items[0].target_index == 1
+
+
+def test_a_misspelt_set_field_is_refused(tmp_path: Path) -> None:
+    path = tmp_path / "set.json"
+    data = {"licence": "CC-BY-4.0", "items": [{"id": "a", "text": "one two"}]}
+    path.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(ValueError, match="did you mean 'license'"):
+        load_stimulus_set(path)
+
+
+def test_other_unknown_item_and_set_fields_load_with_a_warning(tmp_path: Path) -> None:
+    path = tmp_path / "set.json"
+    data = {"notes": "pilot", "items": [{"id": "a", "text": "one two", "notes": "check"}]}
+    path.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.warns(UserWarning, match="unknown field 'notes'") as caught:
+        stim = load_stimulus_set(path)
+    assert stim.items[0].passage.text == "one two"
+    assert [str(w.message) for w in caught] == [
+        "stimulus file: ignoring unknown field 'notes'",
+        "item 'a': ignoring unknown field 'notes'",
+    ]
+    # The warning points at the caller, not at the loader's internals.
+    assert all(w.filename == __file__ for w in caught)
+
+
+def test_null_question_and_answer_mean_no_question(tmp_path: Path) -> None:
+    # A spreadsheet with question and answer columns writes nulls for an item
+    # without a question.
+    path = tmp_path / "set.json"
+    item = {"id": "a", "text": "one two", "question": None, "answer": None}
+    path.write_text(json.dumps({"items": [item]}), encoding="utf-8")
+    assert load_stimulus_set(path).items[0].questions == []
 
 
 def test_frequency_entries_may_name_their_word_in_lookup_form(tmp_path: Path) -> None:

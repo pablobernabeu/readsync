@@ -16,9 +16,10 @@ accepted, so plain passage lists load too.
 The loader checks the type of each value and checks the annotation against the
 text, so a malformed set is caught before a session starts. It refuses, for
 example, a null text, a word index of 1.9, a span that runs past the end of the
-passage, a duplicate or malformed identifier, a question probing an unknown
-region and a per-word frequency entry naming a word other than the one at its
-index. Identifiers may not contain whitespace or ``=``, because they travel
+passage, a duplicate or malformed identifier, a region role other than
+``target`` or ``comparison``, a question probing an unknown region, a per-word
+frequency entry naming a word other than the one at its index and a misspelt
+field name. Identifiers may not contain whitespace or ``=``, because they travel
 verbatim in the ``key=value`` marker messages sent to the eye-tracker and the
 EEG stream.
 
@@ -29,10 +30,12 @@ are described in stimuli/README.md.
 
 from __future__ import annotations
 
+import difflib
 import json
 import math
 import re
 import unicodedata
+import warnings
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -41,6 +44,19 @@ from typing import Any
 from .text import Passage, Region
 
 __all__ = ["Question", "StimulusItem", "StimulusSet", "load_stimulus_set", "load_passages"]
+
+_ROLES = ("target", "comparison")
+# The fields the format defines at each level of a stimulus file.
+_SET_FIELDS = frozenset(
+    {"name", "language", "license", "source", "citation", "design", "items", "passages"}
+)
+_ITEM_FIELDS = frozenset(
+    {"id", "text", "condition", "pair", "target", "words", "regions", "questions",
+     "question", "answer", "question_position"}
+)
+_REGION_FIELDS = frozenset({"id", "start", "end", "layer", "role"})
+_QUESTION_FIELDS = frozenset({"id", "text", "answer", "kind", "region"})
+
 
 def _strip_punctuation(token: str) -> str:
     """The token without leading or trailing punctuation, in any script."""
@@ -153,6 +169,31 @@ def _integer(value: object, what: str, where: str) -> int:
     return value
 
 
+def _check_fields(
+    where: str, raw: dict[str, Any], known: frozenset[str], *, strict: bool
+) -> None:
+    """Refuse, or warn about, fields that the format does not define.
+
+    A misspelt field would be ignored and its default used in its place, so a
+    near miss of a documented field that the object lacks is always refused.
+    Other unknown fields are refused where ``strict`` is set and otherwise
+    ignored with a warning, which points at the code that called the loader.
+    """
+    for name in sorted(set(raw) - known):
+        # A ratio of 0.8 catches a letter added or dropped, as in 'rol' for
+        # 'role', and, in names of five letters or more, a letter changed or
+        # two letters swapped, as in 'licence' or 'regoin'. Names a study
+        # might add, such as 'notes', 'title' or 'list', fall below it.
+        guess = difflib.get_close_matches(name, sorted(known - set(raw)), n=1, cutoff=0.8)
+        if guess:
+            raise ValueError(f"{where}: unknown field {name!r}; did you mean {guess[0]!r}?")
+        if strict:
+            raise ValueError(
+                f"{where}: unknown field {name!r}; the fields are {', '.join(sorted(known))}"
+            )
+        warnings.warn(f"{where}: ignoring unknown field {name!r}", stacklevel=3)
+
+
 def _items(data: Any) -> list[dict[str, Any]]:
     """Pull the item list from either a metadata object or a bare list.
 
@@ -210,6 +251,11 @@ def _parse_regions(item: dict[str, Any], passage: Passage) -> list[Region]:
     regions: list[Region] = []
     seen: set[str] = set()
     for raw in item.get("regions", []):
+        if not isinstance(raw, dict):
+            raise ValueError(f"item {passage.id!r}: each region must be an object, got {raw!r}")
+        _check_fields(
+            f"item {passage.id!r}: region {raw.get('id')!r}", raw, _REGION_FIELDS, strict=True
+        )
         region_id = _check_id("region", raw["id"], passage.id)
         where = f"item {passage.id!r}: region {region_id!r}"
         region = Region(
@@ -225,6 +271,10 @@ def _parse_regions(item: dict[str, Any], passage: Passage) -> list[Region]:
                 f"item {passage.id!r}: region {region.id!r} spans words "
                 f"[{region.start}, {region.end}) but the passage has {n} words"
             )
+        if region.role not in _ROLES:
+            raise ValueError(
+                f"{where}: role must be 'target' or 'comparison', got {region.role!r}"
+            )
         if region.id in seen:
             raise ValueError(f"item {passage.id!r}: duplicate region id {region.id!r}")
         seen.add(region.id)
@@ -236,7 +286,20 @@ def _parse_questions(
     item: dict[str, Any], passage: Passage, regions: list[Region]
 ) -> list[Question]:
     """Parse an item's questions, accepting the single ``question``/``answer``
-    pair as a one-question list, and validate any region references."""
+    pair as a one-question list, and validate any region references.
+
+    A null ``question`` and ``answer``, as a spreadsheet writes for an item
+    without a question, count as absent. Given beside a ``questions`` list, a
+    single question would be dropped, so the two forms together are refused.
+    """
+    where = f"item {passage.id!r}"
+    single = item.get("question") is not None or item.get("answer") is not None
+    if item.get("questions") and single:
+        raise ValueError(
+            f"{where}: give a 'questions' list or a single 'question' and 'answer', not both"
+        )
+    if item.get("answer") is not None and item.get("question") is None:
+        raise ValueError(f"{where}: 'answer' is given without a 'question'")
     raw_questions = list(item.get("questions", []))
     if not raw_questions and item.get("question") is not None:
         raw_questions = [
@@ -246,6 +309,9 @@ def _parse_questions(
     questions: list[Question] = []
     seen: set[str] = set()
     for index, raw in enumerate(raw_questions, start=1):
+        if not isinstance(raw, dict):
+            raise ValueError(f"{where}: question {index} must be an object, got {raw!r}")
+        _check_fields(f"{where}: question {index}", raw, _QUESTION_FIELDS, strict=True)
         answer = raw.get("answer")
         if not isinstance(answer, bool):
             # bool(...) would turn any non-empty value, "no" included, into
@@ -377,15 +443,20 @@ def load_stimulus_set(path: str | Path) -> StimulusSet:
 
     Missing metadata fields default to empty values, and missing item annotation
     leaves ``condition``, ``target_index`` and the property maps empty, so a plain
-    passage list still loads as a set with unannotated items.
+    passage list still loads as a set with unannotated items. Raises
+    ``ValueError`` for a file that breaks the format, and warns with a
+    ``UserWarning`` about each unknown field of the set or of an item that it
+    ignores.
     """
     data = json.loads(Path(path).read_text(encoding="utf-8"))
     meta = data if isinstance(data, dict) else {}
+    _check_fields("stimulus file", meta, _SET_FIELDS, strict=False)
     items: list[StimulusItem] = []
     raw_items = _items(data)
     _check_passage_ids([Passage(id=str(item["id"]), text="") for item in raw_items])
     for item in raw_items:
         passage = Passage(id=str(item["id"]), text=item["text"])
+        _check_fields(f"item {passage.id!r}", item, _ITEM_FIELDS, strict=False)
         target = item.get("target") or {}
         properties = {k: v for k, v in target.items() if k != "word_index"}
         if "pair" in item:
@@ -399,6 +470,11 @@ def load_stimulus_set(path: str | Path) -> StimulusSet:
             raise ValueError(
                 f"item {passage.id!r}: question_position must be 'before' or "
                 f"'after', got {position!r}"
+            )
+        if position == "before" and not questions:
+            raise ValueError(
+                f"item {passage.id!r}: question_position is 'before' but the item has "
+                "no questions to show"
             )
         items.append(
             StimulusItem(
