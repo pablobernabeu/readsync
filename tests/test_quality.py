@@ -311,6 +311,31 @@ def test_a_passage_left_open_by_the_next_onset_is_reported_incomplete() -> None:
     assert report.n_samples == 1
 
 
+def test_a_passage_left_open_by_the_next_onset_is_measured_against_a_given_rate() -> None:
+    events = [
+        {"type": "passage_onset", "t": 0.0, "passage": "p1"},
+        {"type": "gaze", "t": 0.0, "tracker_t": 0.0, "x": 1.0, "y": 1.0, "valid": True},
+        {"type": "gaze", "t": 1.0, "tracker_t": 1.0, "x": 1.0, "y": 1.0, "valid": True},
+        {"type": "passage_onset", "t": 2.0, "passage": "p2"},
+        {"type": "passage_offset", "t": 3.0, "passage": "p2"},
+    ]
+    report = session_quality(events, expected_rate_hz=2)
+    assert report.passages[0].sample_loss == pytest.approx(1 - 2 / 3, abs=1e-4)
+
+
+def test_a_passage_cut_short_can_show_a_given_rate_to_be_too_low() -> None:
+    # A session that crashed in its only passage, which received 144 new samples a second.
+    events = [
+        {"type": "passage_onset", "t": 0.0, "passage": "p1"},
+        *[
+            {"type": "gaze", "t": i / 144, "tracker_t": i / 144, "x": 1.0, "y": 1.0, "valid": True}
+            for i in range(721)
+        ],
+    ]
+    with pytest.raises(ValueError, match="expected_rate_hz=60"):
+        session_quality(events, expected_rate_hz=60)
+
+
 def test_events_from_two_sessions_are_refused() -> None:
     # A session that crashed in p2 and its restart, in a log of its own.
     crashed = [
