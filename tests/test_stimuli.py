@@ -28,7 +28,8 @@ from readsync.stimuli import (
     load_passages,
     load_stimulus_set,
 )
-from readsync.text import FixedWidthLayout, Passage, interest_areas
+from readsync.text import FixedWidthLayout, InterestArea, Passage, interest_areas
+from readsync.trackers import GazeSample
 
 _ROOT = Path(__file__).resolve().parent.parent
 _STIMULI = _ROOT / "stimuli"
@@ -617,12 +618,19 @@ def test_the_package_exports_the_bundled_set_loader() -> None:
 
 
 def _run_example(
-    script: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *options: str
+    script: str,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    *options: str,
+    tracker: readsync.NullTracker | None = None,
+    seconds_per_passage: float = 0.1,
 ) -> list[dict[str, Any]]:
     """Run an example as a script with ``options`` and return its session's events.
 
-    A headless presenter and the synthetic tracker take the place of PsychoPy
-    and the webcam. The example's log is kept, so that its events can be read.
+    A headless presenter, which shows each passage for ``seconds_per_passage``,
+    takes the place of PsychoPy. ``tracker``, or else the synthetic tracker,
+    takes the place of the webcam. The example's log is kept, so that its
+    events can be read.
     """
     logs: list[readsync.EventLog] = []
 
@@ -632,11 +640,12 @@ def _run_example(
             logs.append(self)
 
     def presenter(**kwargs: Any) -> readsync.HeadlessPresenter:
-        return readsync.HeadlessPresenter(seconds_per_passage=0.1)
+        return readsync.HeadlessPresenter(seconds_per_passage=seconds_per_passage)
 
+    webcam = tracker if tracker is not None else readsync.NullTracker()
     monkeypatch.setattr(readsync, "EventLog", _Log)
     monkeypatch.setattr(readsync, "PsychoPyPresenter", presenter)
-    monkeypatch.setattr(readsync, "WebcamTracker", lambda **kwargs: readsync.NullTracker())
+    monkeypatch.setattr(readsync, "WebcamTracker", lambda **kwargs: webcam)
     monkeypatch.setattr(sys, "argv", [script, *options])
     monkeypatch.chdir(tmp_path)
     runpy.run_path(str(_ROOT / "examples" / script), run_name="__main__")
@@ -655,6 +664,38 @@ def test_the_examples_show_a_list_of_a_bundled_set_in_the_order_of_the_seed(
     (start,) = [e for e in events if e["type"] == "session_start"]
     chosen = load_bundled_set(name).presentation_list(1, seed=3)
     assert start["planned"] == [item.passage.id for item in chosen]
+
+
+class _Reader(readsync.NullTracker):
+    """Looks at the centre of each word of the passage in turn, for three frames each.
+
+    The session gives it each passage's word boxes through ``begin_trial``,
+    which ``WebcamTracker`` does not have.
+    """
+
+    def begin_trial(self, passage_id: str, areas: list[InterestArea]) -> None:
+        self._areas, self._polls = areas, 0
+
+    def poll(self, t: float) -> GazeSample | None:
+        if not self._recording:
+            return None
+        area = self._areas[(self._polls // 3) % len(self._areas)]
+        self._polls += 1
+        return GazeSample(t=t, x=(area.x1 + area.x2) / 2, y=(area.y1 + area.y2) / 2, valid=True)
+
+
+def test_the_webcam_example_logs_region_events_for_its_target_words(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # The example runs stimulus items, which carry the target regions. Plain
+    # passages, which 0.1.0 ran, carry none.
+    events = _run_example(
+        "webcam_session.py", monkeypatch, tmp_path, tracker=_Reader(), seconds_per_passage=1.0
+    )
+    (start,) = [e for e in events if e["type"] == "session_start"]
+    entered = [e for e in events if e["type"] == "region_enter"]
+    assert {e["region"] for e in entered} == {"target"}
+    assert {e["passage"] for e in entered} == set(start["planned"])
 
 
 @pytest.mark.parametrize(
