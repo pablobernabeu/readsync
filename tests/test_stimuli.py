@@ -6,6 +6,7 @@ import importlib.util
 import json
 import re
 import runpy
+import shutil
 import string
 import sys
 import unicodedata
@@ -156,8 +157,8 @@ def test_naturalistic_set_has_per_word_frequencies_and_questions() -> None:
         assert isinstance(item.answer, bool)
 
 
-def _build_script() -> ModuleType:
-    spec = importlib.util.spec_from_file_location("build_stimuli", _STIMULI / "build_stimuli.py")
+def _build_script(path: Path = _STIMULI / "build_stimuli.py") -> ModuleType:
+    spec = importlib.util.spec_from_file_location("build_stimuli", path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -241,19 +242,26 @@ def test_the_bundled_sets_hold_the_build_scripts_frames() -> None:
 def test_the_build_writes_the_sets_into_the_package(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    build = _build_script()
-    assert build.OUT == _ROOT / "src" / "readsync" / "stimulus_sets"
-    # A build from an empty SUBTLEX-UK table needs no frequency source. It drops
-    # every pair but still writes each file, which is all this test needs.
+    # A copy of the script runs in a tree of its own, so the test checks where the
+    # script writes relative to itself and cannot overwrite the repository's sets.
+    (tmp_path / "stimuli").mkdir()
+    sets = tmp_path / "src" / "readsync" / "stimulus_sets"
+    sets.mkdir(parents=True)
+    script = tmp_path / "stimuli" / "build_stimuli.py"
+    shutil.copy(_STIMULI / "build_stimuli.py", script)
+    # The script puts its tree's src folder first on the import path.
+    monkeypatch.setattr(sys, "path", [*sys.path])
+    build = _build_script(script)
+    # A build from an empty SUBTLEX-UK table needs neither wordfreq nor a real
+    # export. It drops every pair but still writes each file, which is all this
+    # test needs.
     table = tmp_path / "subtlex.csv"
     table.write_text("Spelling,Zipf\n", encoding="utf-8")
-    out = tmp_path / "out"
-    out.mkdir()
-    monkeypatch.setattr(build, "OUT", out)
     monkeypatch.setattr(sys, "argv", ["build_stimuli.py", "--subtlex", str(table)])
     build.main()
-    assert sorted(p.name for p in out.iterdir()) == sorted(p.name for p in _SETS.iterdir())
-    assert f"to {out}" in capsys.readouterr().out
+    assert sorted(p.name for p in sets.iterdir()) == sorted(p.name for p in _SETS.iterdir())
+    assert f"to {sets}" in capsys.readouterr().out
+    assert not list((tmp_path / "stimuli").glob("*.json"))
     # No copy is left where the build wrote before, so none can go stale there.
     assert not list(_STIMULI.glob("*.json"))
 
