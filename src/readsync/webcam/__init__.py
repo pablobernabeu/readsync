@@ -9,11 +9,12 @@ regularised, head-pose-aware calibration from those signals to the screen.
 degrees of visual angle, for comparison with a reference eye-tracker.
 
 Webcam gaze is coarser and noisier than infrared eye-tracking. In one comparison
-with an EyeLink 1000, a webcam system erred by 1.45 degrees on average against
-0.91 for the EyeLink (Kaduk et al., 2024, https://doi.org/10.3758/s13428-023-02237-8),
-and a systematic evaluation of WebGazer on a laptop found errors of about 10 to 14
-degrees (Psarra et al., 2026, https://doi.org/10.3390/jemr19050099). This
-module's own accuracy has not yet been measured against a reference tracker.
+with an EyeLink 1000 in remote mode, with the head free to move, a webcam system
+erred by 1.45 degrees on average against 0.91 for the EyeLink (Kaduk et al., 2024,
+https://doi.org/10.3758/s13428-023-02237-8), and a systematic evaluation of
+WebGazer on a laptop found errors of about 10 to 14 degrees (Psarra et al., 2026,
+https://doi.org/10.3390/jemr19050099). This module's own accuracy has not yet been
+measured against a reference tracker.
 """
 
 from __future__ import annotations
