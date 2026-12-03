@@ -29,7 +29,10 @@ questions before the passage under the information-seeking regime. A tracker
 that implements ``drift_correct`` is checked before each passage, and one that
 implements ``begin_trial`` and ``end_trial`` is told where each trial starts
 and ends, which is how the EyeLink data file receives its trial and
-interest-area messages. Backends without these methods run without them.
+interest-area messages. ``end_trial`` receives the trial's variables: the
+passage, its condition and pair, the target word's interest-area number, which
+is its index plus one, and the trial's status. Backends without these methods
+run without them.
 """
 
 from __future__ import annotations
@@ -394,6 +397,24 @@ class ReadingSession:
                 settings[name] = describe()
         return settings
 
+    def _trial_variables(self, item: StimulusItem, status: str) -> dict[str, object]:
+        """The variables that close an item's trial in the tracker's data file.
+
+        A Data Viewer interest-area report can keep the rows whose interest
+        area is ``target_ia``, or ``target_ia + 1`` for the word after the
+        target, and ``pair`` identifies the item across its conditions.
+        Variables that an item does not define are ``None``.
+        """
+        target = item.target_index
+        return {
+            "passage": item.passage.id,
+            "condition": item.condition,
+            "pair": item.properties.get("pair"),
+            # Data Viewer numbers interest areas from 1 (see readsync.dataviewer).
+            "target_ia": None if target is None else target + 1,
+            "status": status,
+        }
+
     def _run_item(self, item: StimulusItem, areas: list[InterestArea]) -> None:
         """Run one item as one tracker trial.
 
@@ -426,7 +447,7 @@ class ReadingSession:
             # A trial that was opened is closed whatever happened, so the
             # tracker's data file never holds a trial without its result.
             if end_trial is not None:
-                end_trial({"passage": passage.id, "condition": item.condition, "status": status})
+                end_trial(self._trial_variables(item, status))
 
     def _run(self, items: list[StimulusItem]) -> SessionResult:
         if len(self.log):

@@ -783,3 +783,38 @@ def test_the_log_is_synced_to_disk_after_every_passage(
     types = [e["type"] for e in log.events()]
     offsets = [i + 1 for i, kind in enumerate(types) if kind == "passage_offset"]
     assert synced_at == [*offsets, len(types)]  # after each passage, then at the end
+
+
+def test_each_trial_carries_its_item_pair_and_target_interest_area(tmp_path: Path) -> None:
+    class _Variables(NullTracker):
+        def __init__(self) -> None:
+            super().__init__()
+            self.trials: list[dict[str, object]] = []
+
+        def end_trial(self, variables: dict[str, object]) -> None:
+            self.trials.append(dict(variables))
+
+    tracker = _Variables()
+    designed = StimulusItem(
+        passage=Passage(id="p01h", text="The cook carefully poured the water into a pan."),
+        condition="high",
+        target_index=5,
+        properties={"pair": "p01"},
+    )
+    ReadingSession(
+        participant="p",
+        tracker=tracker,
+        presenter=HeadlessPresenter(seconds_per_passage=0.1),
+        log=EventLog(tmp_path / "s.log", key=new_data_key()),
+    ).run_items([designed, StimulusItem(passage=Passage(id="n01", text="a b c"))])
+    # Data Viewer numbers interest areas from 1, so 'water', word 5, is area 6.
+    assert tracker.trials == [
+        {
+            "passage": "p01h", "condition": "high", "pair": "p01", "target_ia": 6,
+            "status": "completed",
+        },
+        {
+            "passage": "n01", "condition": None, "pair": None, "target_ia": None,
+            "status": "completed",
+        },
+    ]
