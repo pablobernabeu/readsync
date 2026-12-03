@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
+from ._version import __version__
 from .dataviewer import ias_file_name, trial_end_messages, trial_start_messages, write_ias
 from .text import InterestArea
 
@@ -469,10 +470,6 @@ class EyeLinkTracker:
         if error:
             raise RuntimeError(f"the EyeLink could not open {self.edf_name} (error {error})")
         self._data_file_open = True
-        # Imported here, because the package may not have defined its version
-        # yet when it imports this module.
-        from . import __version__
-
         # Data Viewer's Inspector shows a preamble line that starts with
         # RECORDED BY, so the data file names the software that wrote it.
         self._command(f"add_file_preamble_text 'RECORDED BY readsync {__version__}'")
