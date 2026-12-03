@@ -71,6 +71,17 @@ class Marker:
 
 @runtime_checkable
 class MarkerSink(Protocol):
+    """Receives each marker as the session emits it.
+
+    ``send`` is called as soon as an event is known. Passage, word and region
+    markers are sent from the display loop, just after the frame on which the
+    event was detected. ``prompt`` and ``response`` markers are sent just after
+    the presenter returns from showing the prompt or taking the answer. The
+    session waits for ``send`` to return, so it should return quickly, and an
+    exception from it stops the session. :meth:`Marker.message` gives the
+    one-line form that the EyeLink and Lab Streaming Layer sinks send.
+    """
+
     def send(self, marker: Marker) -> None: ...
 
 
