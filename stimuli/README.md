@@ -28,7 +28,7 @@ A region is `{"id", "start", "end", "layer", "role"}`, with `start` and `end` as
 
 A question is `{"id", "text", "answer", "kind", "region"}`, where `kind` is `literal` or `inferential` and `region` names the region it probes. A simpler `question` and `answer` pair still loads as a one-question list. Questions are asked after the passage. An item-level `question_position` of `before` also shows them before the passage, as in the information-seeking condition of the OneStop corpus (Malmaud et al., 2020; Berzak et al., 2025), which varies the regime between participants rather than between items.
 
-Spans and region references are checked when a file is loaded. `readsync.load_stimulus_set` returns the full annotation and `readsync.load_passages` the passages alone.
+Both loaders check a file when they load it, so a malformed set is caught before a session starts. Each `id` must be a string or an integer, and each `text` a non-empty string. `load_stimulus_set` also checks the annotation. Region bounds and word indices must be integers, and a whole number written with a decimal point, such as `3.0`, counts as one. Layers, roles and question texts must be non-empty strings. Spans and region references are checked against the text. `readsync.load_stimulus_set` returns the full annotation and `readsync.load_passages` the passages alone.
 
 ## Rebuilding
 

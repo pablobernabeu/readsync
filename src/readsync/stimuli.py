@@ -13,11 +13,13 @@ and comprehension ``questions`` tied to those regions. A simpler file that holds
 ``{"id", "text"}`` objects, or an object with a ``"passages"`` key, is also
 accepted, so plain passage lists load too.
 
-Regions and questions are validated at load, so a span that runs past the end of
-the passage, a duplicate or malformed identifier or a question probing an
-unknown region is caught before a session starts. Identifiers may not contain
-whitespace or ``=``, because they travel verbatim in the ``key=value`` marker
-messages sent to the eye-tracker and the EEG stream.
+The loader checks the type of each value and checks the annotation against the
+text, so a malformed set is caught before a session starts. It refuses, for
+example, a null text, a word index of 1.9, a span that runs past the end of the
+passage, a duplicate or malformed identifier and a question probing an unknown
+region. Identifiers may not contain whitespace or ``=``, because they travel
+verbatim in the ``key=value`` marker messages sent to the eye-tracker and the
+EEG stream.
 
 The materials are the experimenter's responsibility. A controlled reading study
 needs items matched on length, frequency and other properties. The bundled sets
@@ -111,8 +113,37 @@ class StimulusSet:
         return [item.passage for item in self.items]
 
 
+def _string(value: object, what: str, where: str) -> str:
+    """Return ``value`` if it is a non-empty JSON string.
+
+    ``str()`` would turn a null, which spreadsheet exports write for an empty
+    cell, into the text ``'None'``.
+    """
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{where}: {what} must be a non-empty string, got {value!r}")
+    return value
+
+
+def _integer(value: object, what: str, where: str) -> int:
+    """Return ``value`` if it is a JSON integer.
+
+    ``int()`` would turn true into 1 and 1.9 into 1. A number with a zero
+    fractional part, such as the 3.0 that pandas writes for an integer column
+    with a missing cell, counts as an integer, as it does in JSON Schema.
+    """
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(f"{where}: {what} must be an integer, got {value!r}")
+    return value
+
+
 def _items(data: Any) -> list[dict[str, Any]]:
-    """Pull the item list from either a metadata object or a bare list."""
+    """Pull the item list from either a metadata object or a bare list.
+
+    Each item must be an object whose ``id`` is a string or an integer and
+    whose ``text`` is a non-empty string.
+    """
     if isinstance(data, dict):
         raw = data.get("items", data.get("passages"))
         if raw is None:
@@ -126,18 +157,32 @@ def _items(data: Any) -> list[dict[str, Any]]:
             raise ValueError(
                 f"item {index} must be an object with 'id' and 'text' fields"
             )
+        if isinstance(item["id"], bool) or not isinstance(item["id"], (str, int)):
+            raise ValueError(
+                f"item {index}: 'id' must be a string or an integer, got {item['id']!r}"
+            )
+        _string(item["text"], "'text'", f"item {index}")
         out.append(item)
     return out
 
 
-def _check_id(kind: str, value: str, passage_id: str) -> str:
-    """Refuse empty identifiers and ones that would corrupt marker messages."""
-    if not value or re.search(r"[\s=]", value):
+def _check_id(kind: str, value: object, passage_id: str) -> str:
+    """Return an identifier as a string after checking it.
+
+    The identifier must be a JSON string or integer, and it may be neither
+    empty nor contain characters that would corrupt marker messages.
+    """
+    if isinstance(value, bool) or not isinstance(value, (str, int)):
         raise ValueError(
-            f"item {passage_id!r}: {kind} id {value!r} is empty or contains "
+            f"item {passage_id!r}: {kind} id must be a string or an integer, got {value!r}"
+        )
+    text = str(value)
+    if not text or re.search(r"[\s=]", text):
+        raise ValueError(
+            f"item {passage_id!r}: {kind} id {text!r} is empty or contains "
             "whitespace or '=', which the marker message format cannot carry"
         )
-    return value
+    return text
 
 
 def _parse_regions(item: dict[str, Any], passage: Passage) -> list[Region]:
@@ -150,12 +195,14 @@ def _parse_regions(item: dict[str, Any], passage: Passage) -> list[Region]:
     regions: list[Region] = []
     seen: set[str] = set()
     for raw in item.get("regions", []):
+        region_id = _check_id("region", raw["id"], passage.id)
+        where = f"item {passage.id!r}: region {region_id!r}"
         region = Region(
-            id=_check_id("region", str(raw["id"]), passage.id),
-            start=int(raw["start"]),
-            end=int(raw["end"]),
-            layer=str(raw["layer"]),
-            role=str(raw.get("role", "target")),
+            id=region_id,
+            start=_integer(raw["start"], "start", where),
+            end=_integer(raw["end"], "end", where),
+            layer=_string(raw["layer"], "layer", where),
+            role=_string(raw.get("role", "target"), "role", where),
         )
         n = len(passage.words)
         if not (0 <= region.start < region.end <= n):
@@ -163,8 +210,6 @@ def _parse_regions(item: dict[str, Any], passage: Passage) -> list[Region]:
                 f"item {passage.id!r}: region {region.id!r} spans words "
                 f"[{region.start}, {region.end}) but the passage has {n} words"
             )
-        if not region.layer:
-            raise ValueError(f"item {passage.id!r}: region {region.id!r} has an empty layer")
         if region.id in seen:
             raise ValueError(f"item {passage.id!r}: duplicate region id {region.id!r}")
         seen.add(region.id)
@@ -201,8 +246,8 @@ def _parse_questions(
                 "use 'literal' or 'inferential'"
             )
         question = Question(
-            id=_check_id("question", str(raw.get("id", f"{passage.id}-q{index}")), passage.id),
-            text=str(raw["text"]),
+            id=_check_id("question", raw.get("id", f"{passage.id}-q{index}"), passage.id),
+            text=_string(raw["text"], f"the text of question {index}", f"item {passage.id!r}"),
             answer=answer,
             kind=kind,
             region=str(raw["region"]) if raw.get("region") is not None else None,
@@ -223,12 +268,13 @@ def load_passages(path: str | Path) -> list[Passage]:
     """Read a stimulus file and return its passages in order.
 
     Accepts the full annotated format and the simpler list or ``passages`` forms.
-    Raises ``FileNotFoundError`` if the file is absent and ``ValueError`` if an
-    item lacks an ``id`` or ``text``, so a malformed set is caught before a session
-    starts.
+    Raises ``FileNotFoundError`` if the file is absent. Raises ``ValueError`` if
+    an item lacks an ``id`` or ``text``, if an ``id`` is not a string or an
+    integer, is repeated or would corrupt marker messages, or if a ``text`` is
+    not a non-empty string, so a malformed set is caught before a session starts.
     """
     data = json.loads(Path(path).read_text(encoding="utf-8"))
-    passages = [Passage(id=str(item["id"]), text=str(item["text"])) for item in _items(data)]
+    passages = [Passage(id=str(item["id"]), text=item["text"]) for item in _items(data)]
     _check_passage_ids(passages)
     return passages
 
@@ -247,9 +293,7 @@ def _check_target(item_id: str, target: dict[str, Any], passage: Passage) -> int
     """Return the target's word index after checking it points at the target word."""
     if "word_index" not in target:
         return None
-    index = target["word_index"]
-    if not isinstance(index, int) or isinstance(index, bool):
-        raise ValueError(f"item {item_id!r}: target word_index must be an integer")
+    index = _integer(target["word_index"], "target word_index", f"item {item_id!r}")
     if not 0 <= index < len(passage.words):
         raise ValueError(
             f"item {item_id!r}: target word_index {index} is outside the passage's "
@@ -281,16 +325,16 @@ def load_stimulus_set(path: str | Path) -> StimulusSet:
     raw_items = _items(data)
     _check_passage_ids([Passage(id=str(item["id"]), text="") for item in raw_items])
     for item in raw_items:
+        passage = Passage(id=str(item["id"]), text=item["text"])
         target = item.get("target") or {}
         word_zipf = {
-            int(w["index"]): float(w["zipf"])
+            _integer(w["index"], "word frequency index", f"item {passage.id!r}"): float(w["zipf"])
             for w in item.get("words", [])
             if "index" in w and w.get("zipf") is not None
         }
         properties = {k: v for k, v in target.items() if k != "word_index"}
         if "pair" in item:
             properties["pair"] = item["pair"]
-        passage = Passage(id=str(item["id"]), text=str(item["text"]))
         target_index = _check_target(passage.id, target, passage)
         for index in word_zipf:
             if not 0 <= index < len(passage.words):

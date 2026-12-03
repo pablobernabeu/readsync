@@ -300,6 +300,56 @@ def test_the_browser_demo_uses_the_bundled_frequency_set() -> None:
         ([{"id": "a", "text": "one two", "target": {"word_index": "1"}}], "integer"),
         ([{"id": "a", "text": "one two.", "target": {"word_index": 0, "word": "two"}}], "points"),
         ([{"id": "a", "text": "one", "words": [{"index": 3, "zipf": 4.0}]}], "outside"),
+        # Values of the wrong type are refused, where str() and int() converted them.
+        ([{"id": "a", "text": None}], "'text' must be a non-empty string"),
+        ([{"id": "a", "text": ["one", "two"]}], "'text' must be a non-empty string"),
+        ([{"id": "a", "text": "   "}], "'text' must be a non-empty string"),
+        ([{"id": None, "text": "one two"}], "'id' must be a string or an integer"),
+        ([{"id": True, "text": "one two"}], "'id' must be a string or an integer"),
+        (
+            [{"id": "a", "text": "one two",
+              "regions": [{"id": "r", "start": True, "end": 2, "layer": "x"}]}],
+            "region 'r': start must be an integer",
+        ),
+        (
+            [{"id": "a", "text": "one two",
+              "regions": [{"id": "r", "start": 0.9, "end": 2, "layer": "x"}]}],
+            "region 'r': start must be an integer",
+        ),
+        (
+            [{"id": "a", "text": "one two",
+              "regions": [{"id": "r", "start": "0", "end": 2, "layer": "x"}]}],
+            "region 'r': start must be an integer",
+        ),
+        (
+            [{"id": "a", "text": "one two",
+              "regions": [{"id": "r", "start": 0, "end": 2, "layer": None}]}],
+            "region 'r': layer must be a non-empty string",
+        ),
+        (
+            [{"id": "a", "text": "one two",
+              "regions": [{"id": "r", "start": 0, "end": 2, "layer": "x", "role": None}]}],
+            "region 'r': role must be a non-empty string",
+        ),
+        (
+            [{"id": "a", "text": "one two",
+              "regions": [{"id": None, "start": 0, "end": 2, "layer": "x"}]}],
+            "region id must be a string or an integer",
+        ),
+        (
+            [{"id": "a", "text": "one two", "words": [{"index": 0.9, "zipf": 4.0}]}],
+            "word frequency index must be an integer",
+        ),
+        (
+            [{"id": "a", "text": "one two",
+              "questions": [{"id": "q", "text": None, "answer": True}]}],
+            "the text of question 1 must be a non-empty string",
+        ),
+        (
+            [{"id": "a", "text": "one two",
+              "questions": [{"id": None, "text": "Q?", "answer": True}]}],
+            "question id must be a string or an integer",
+        ),
     ],
 )
 def test_loader_refuses_inconsistent_items(
@@ -316,6 +366,38 @@ def test_target_word_may_carry_punctuation_in_the_text(tmp_path: Path) -> None:
     item = {"id": "a", "text": "one two.", "target": {"word_index": 1, "word": "two"}}
     path.write_text(json.dumps({"items": [item]}), encoding="utf-8")
     assert load_stimulus_set(path).items[0].target_index == 1
+
+
+def test_load_passages_refuses_text_that_is_not_a_string(tmp_path: Path) -> None:
+    # A spreadsheet's empty cell arrives as null, which str() showed as 'None'.
+    path = tmp_path / "set.json"
+    path.write_text(json.dumps([{"id": "a", "text": None}]), encoding="utf-8")
+    with pytest.raises(ValueError, match="non-empty string"):
+        load_passages(path)
+
+
+def test_integer_ids_still_load_as_strings(tmp_path: Path) -> None:
+    path = tmp_path / "set.json"
+    path.write_text(json.dumps([{"id": 7, "text": "one two"}]), encoding="utf-8")
+    assert load_passages(path)[0].id == "7"
+    assert load_stimulus_set(path).items[0].passage.id == "7"
+
+
+def test_whole_numbers_written_as_floats_load_as_integers(tmp_path: Path) -> None:
+    # pandas writes an integer column with a missing cell as floats, such as 1.0.
+    item = {
+        "id": "a",
+        "text": "one two three",
+        "target": {"word_index": 1.0},
+        "regions": [{"id": "r", "start": 1.0, "end": 3.0, "layer": "x"}],
+        "words": [{"index": 2.0, "zipf": 4.0}],
+    }
+    path = tmp_path / "set.json"
+    path.write_text(json.dumps({"items": [item]}), encoding="utf-8")
+    loaded = load_stimulus_set(path).items[0]
+    assert loaded.target_index == 1
+    assert (loaded.regions[0].start, loaded.regions[0].end) == (1, 3)
+    assert loaded.word_zipf == {2: 4.0}
 
 
 def test_load_passages_refuses_repeated_ids(tmp_path: Path) -> None:
