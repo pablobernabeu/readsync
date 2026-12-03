@@ -56,10 +56,10 @@ def events_to_csv(
 ) -> Path:
     """Write a list of event dicts to a CSV, one row per event, and return the path.
 
-    The CSV is not encrypted, so the ``started_utc`` field of ``session_start``,
-    the date and time of the session, is left out unless ``include_start_time``
-    is true. Anyone who knows when a participant came could otherwise pick out
-    their session.
+    The CSV is not encrypted, so a ``started_utc`` field is left out of every
+    event unless ``include_start_time`` is true. ``session_start`` uses it for
+    the date and time of the session, which could let anyone who knows when a
+    participant came pick out their session.
     """
     if not include_start_time:
         events = [{k: v for k, v in event.items() if k != "started_utc"} for event in events]
@@ -100,7 +100,7 @@ def _layout_from_log(
     if not isinstance(logged, dict):
         raise ValueError(
             "the log does not record the session's layout, as in a log written before "
-            "readsync recorded it, so pass the layout the session used without the log"
+            "readsync recorded it, so leave out the log and pass the layout that the session used"
         )
     if layout is None:
         names = {field.name for field in dataclasses.fields(FixedWidthLayout)}
@@ -127,7 +127,10 @@ def _layout_from_log(
         if passage.id not in hashes:
             raise ValueError(f"passage {passage.id!r} is not among the passages the log records")
         if hashes[passage.id] != hashlib.sha256(passage.text.encode("utf-8")).hexdigest():
-            raise ValueError(f"the text of passage {passage.id!r} differs from the logged one")
+            raise ValueError(
+                f"the text of passage {passage.id!r} does not match the SHA-256 digest "
+                "that the session logged for it"
+            )
     return layout
 
 
@@ -146,8 +149,9 @@ def interest_area_rows(
     defaults to the layout the session logged, and the layout and the text of
     each passage are checked against the log. ``ValueError`` is raised when the
     layout differs from the logged one or the log records none, as in a log
-    written before readsync recorded it. It is also raised when a passage is
-    missing from the log or its text differs from the logged one.
+    written before readsync recorded it. It is also raised when the log has no
+    digest for a passage, or the SHA-256 digest of its text differs from the
+    logged one.
 
     Words outside every annotated region have empty region fields, and a word
     inside several overlapping regions lists them all, joined by ``|`` in
