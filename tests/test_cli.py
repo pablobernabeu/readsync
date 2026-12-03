@@ -121,7 +121,19 @@ def test_keygen_never_replaces_a_file(
     capsys.readouterr()
     assert main(["keygen", str(key_file)]) == 2
     assert key_file.read_bytes() == first
-    assert f"{key_file} already exists" in capsys.readouterr().err
+    assert capsys.readouterr().err == (
+        f"readsync: error: {key_file} already exists, and keygen never replaces a file, since "
+        "replacing a key would leave the logs encrypted with it unreadable. Choose another "
+        "name.\n"
+    )
+
+
+def test_keygen_refuses_a_folder(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["keygen", str(tmp_path)]) == 2
+    assert list(tmp_path.iterdir()) == []
+    assert capsys.readouterr().err == (
+        f"readsync: error: {tmp_path} is a folder. Give the path of the key file to create.\n"
+    )
 
 
 def test_keygen_never_prints_the_key(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -475,7 +487,10 @@ def test_export_replaces_a_file_only_with_force(
 
 
 def test_export_leaves_a_file_that_appeared_while_it_was_written(
-    session: _Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    session: _Session,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     out = tmp_path / "s1.csv"
 
@@ -487,6 +502,27 @@ def test_export_leaves_a_file_that_appeared_while_it_was_written(
     assert _export(session, "--events", str(out)) == 2
     assert out.read_text(encoding="utf-8") == "another export"
     assert [path.name for path in tmp_path.iterdir() if path.name.startswith(".")] == []
+    assert capsys.readouterr().err == (
+        f"readsync: error: {out} already exists. Pass --force to replace it.\n"
+    )
+
+
+@pytest.mark.parametrize("moved", [False, True])
+def test_an_interrupted_move_removes_only_the_empty_file_that_claimed_the_name(
+    session: _Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, moved: bool
+) -> None:
+    out = tmp_path / "s1.csv"
+    replace = os.replace
+
+    def interrupted(source: Path, target: Path) -> None:
+        if moved:
+            replace(source, target)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(os, "replace", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        _export(session, "--events", str(out))
+    assert out.exists() == moved
 
 
 def test_export_writes_nothing_when_one_output_exists(session: _Session, tmp_path: Path) -> None:
@@ -505,6 +541,69 @@ def test_export_never_replaces_its_log_or_key(
     assert _export(session, "--events", str(tmp_path / "a.csv"), "--quality", str(indirect)) == 2
     assert (session.log.read_bytes(), session.key_file.read_bytes()) == (log, key)
     assert capsys.readouterr().err.count("an export never replaces its log or its key") == 2
+
+
+def test_export_never_replaces_a_key_read_from_standard_input(
+    session: _Session,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    key = session.key_file.read_bytes()
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(key)))
+    outputs = ["--events", str(tmp_path / "s1.csv"), "--quality", str(session.key_file)]
+    assert main(["export", str(session.log), "--key-file", "-", *outputs, "--force"]) == 2
+    assert session.key_file.read_bytes() == key
+    assert capsys.readouterr().err == (
+        f"readsync: error: {session.key_file} holds a key, and an export never replaces a "
+        "key. Give another path for the output.\n"
+    )
+
+
+def test_an_output_under_a_file_is_refused_before_anything_is_written(
+    session: _Session, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    out, not_a_folder = tmp_path / "s1.csv", tmp_path / "export"
+    not_a_folder.write_text("a file", encoding="utf-8")
+    quality = not_a_folder / "q.json"
+    assert _export(session, "--events", str(out), "--quality", str(quality), "--force") == 2
+    assert not out.exists()
+    assert capsys.readouterr().err == (
+        f"readsync: error: {not_a_folder} is not a folder, so {quality} cannot be written. "
+        "Give another path for the output.\n"
+    )
+
+
+@pytest.mark.parametrize("out", ["-", "keys/"])
+def test_keygen_refuses_a_path_that_names_no_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], out: str
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(SystemExit) as exited:
+        main(["keygen", out])
+    assert exited.value.code == 2
+    assert f"{out!r} is not the path of a file." in capsys.readouterr().err
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    "outputs",
+    [["--events", "-"], ["--events", "export/"], ["--events", "s1.csv", "--quality", "-"]],
+)
+def test_export_refuses_a_path_that_names_no_file(
+    session: _Session,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    outputs: list[str],
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    before = sorted(tmp_path.rglob("*"))
+    with pytest.raises(SystemExit) as exited:
+        _export(session, *outputs)
+    assert exited.value.code == 2
+    assert f"{outputs[-1]!r} is not the path of a file." in capsys.readouterr().err
+    assert sorted(tmp_path.rglob("*")) == before
 
 
 def test_export_refuses_one_file_for_both_outputs(session: _Session, tmp_path: Path) -> None:

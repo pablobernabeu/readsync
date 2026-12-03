@@ -21,6 +21,7 @@ a log.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import math
 import os
 import re
@@ -97,6 +98,17 @@ def _rate(text: str) -> float:
             f"{text!r} is not a rate. Give a positive number of samples per second."
         )
     return rate
+
+
+def _output(text: str) -> Path:
+    """Parse the path of a file to write."""
+    # Path drops a final separator, so a folder that does not exist yet would
+    # become a file of its name, and - could later mean standard output.
+    if text == "-" or text.endswith(("/", os.sep)):
+        raise argparse.ArgumentTypeError(
+            f"{text!r} is not the path of a file. Give the path of the file to write."
+        )
+    return Path(text)
 
 
 def _read_key(source: str) -> bytes:
@@ -243,8 +255,9 @@ def _mismatch(count: int, chain: str, stored: tuple[int, str]) -> str:
 
 
 def _check_outputs(outputs: list[Path], inputs: list[Path], *, force: bool) -> None:
-    """Refuse, before anything is written, an output that would replace an
-    input, another output, a folder or, without ``force``, an existing file."""
+    """Refuse, before anything is written, an output that is an input, another
+    output, a folder or a key, or lies under a file, and, without ``force``,
+    one that exists."""
     for i, out in enumerate(outputs):
         if any(_same_file(out, given) for given in inputs):
             raise _UsageError(
@@ -255,8 +268,33 @@ def _check_outputs(outputs: list[Path], inputs: list[Path], *, force: bool) -> N
             raise _UsageError(f"--events and --quality both name {out}. Give each its own file.")
         if out.is_dir():
             raise _UsageError(f"{out} is a folder. Give the path of the file to write.")
+        folder = next((parent for parent in out.parents if os.path.lexists(parent)), None)
+        if folder is not None and not folder.is_dir():
+            raise _UsageError(
+                f"{folder} is not a folder, so {out} cannot be written. Give another path "
+                "for the output."
+            )
+        # A key file can reach the command on standard input, where it is not
+        # among the inputs, and the pseudonymisation key is never an input.
+        if _holds_key(out):
+            raise _UsageError(
+                f"{out} holds a key, and an export never replaces a key. Give another path "
+                "for the output."
+            )
         if os.path.lexists(out) and not force:
             raise _UsageError(f"{out} already exists. Pass --force to replace it.")
+
+
+def _holds_key(path: Path) -> bool:
+    """Whether ``path`` is a file that holds a key."""
+    if not path.is_file():
+        return False
+    try:
+        with path.open("rb") as fh:
+            _key_from(fh.read(1024), str(path))
+    except (OSError, ValueError):
+        return False
+    return True
 
 
 def _same_file(a: Path, b: Path) -> bool:
@@ -279,26 +317,47 @@ def _write_privately(out: Path, write: Callable[[Path], object], *, force: bool)
             draft = Path(scratch) / out.name
             write(draft)
             draft.chmod(0o600)
-            if not force:
-                # Claiming the name fails if a file has appeared there since the
-                # outputs were checked, and that file is then left as it is.
-                os.close(os.open(out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
-            os.replace(draft, out)
-    except FileExistsError:
-        raise _UsageError(f"{out} already exists. Pass --force to replace it.") from None
+            if force:
+                os.replace(draft, out)
+            else:
+                _move_unless_taken(draft, out)
     except OSError as exc:
         raise _UsageError(f"cannot write {out}: {exc.strerror or exc}") from None
+
+
+def _move_unless_taken(draft: Path, out: Path) -> None:
+    """Move ``draft`` to ``out``, unless a file of that name already exists."""
+    # Claiming the name fails if a file has appeared there since the outputs
+    # were checked, and that file is then left as it is.
+    try:
+        fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        raise _UsageError(f"{out} already exists. Pass --force to replace it.") from None
+    claimed = os.fstat(fd)
+    os.close(fd)
+    try:
+        os.replace(draft, out)
+    except BaseException:
+        # Left in place, the empty file that claims the name would make the
+        # next export refuse it. An interrupt can arrive after the move, so the
+        # name is removed only while it is still that empty file.
+        with contextlib.suppress(OSError):
+            if os.path.samestat(claimed, os.lstat(out)):
+                os.unlink(out)
+        raise
 
 
 def _cmd_keygen(args: argparse.Namespace) -> int:
     """Run ``readsync keygen``, which writes a new key file."""
     out: Path = args.out
+    if out.is_dir():
+        raise _UsageError(f"{out} is a folder. Give the path of the key file to create.")
     try:
         write_key_file(out)
     except FileExistsError:
         raise _UsageError(
-            f"{out} already exists, and a key file is never replaced, since the logs "
-            "encrypted with its key could no longer be read. Choose another name."
+            f"{out} already exists, and keygen never replaces a file, since replacing a key "
+            "would leave the logs encrypted with it unreadable. Choose another name."
         ) from None
     except FileNotFoundError:
         raise _UsageError(
@@ -423,7 +482,7 @@ open.""",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         allow_abbrev=False,
     )
-    keygen.add_argument("out", metavar="OUT", type=Path, help="the key file to create")
+    keygen.add_argument("out", metavar="OUT", type=_output, help="the key file to create")
     keygen.set_defaults(run=_cmd_keygen)
 
     verify = commands.add_parser(
@@ -467,14 +526,14 @@ same controls as the participant data.""",
     export.add_argument(
         "--events",
         metavar="OUT.csv",
-        type=Path,
+        type=_output,
         required=True,
         help="the CSV to write, with one row per event",
     )
     export.add_argument(
         "--quality",
         metavar="OUT.json",
-        type=Path,
+        type=_output,
         help="also write the session's quality report as JSON",
     )
     export.add_argument(
