@@ -85,7 +85,8 @@ jobs:
           python-version: "3.13"
       - name: Leave a session's files and the demo's fetched assets in the checkout
         run: |
-          touch readsync.edf S01.EDF readsync_001.ias readsync.asc
+          touch readsync.edf S01.EDF readsync_001.ias readsync.asc S01.ASC READSYNC_001.IAS
+          touch examples/S02.Edf examples/S02_001.ias tests/s02.asc
           mkdir -p web-demo/public/vendor web-demo/public/models
           touch web-demo/public/vendor/vision_bundle.mjs
           touch web-demo/public/models/face_landmarker.task
