@@ -17,13 +17,14 @@ import sys
 import time
 from dataclasses import asdict
 from datetime import datetime, timedelta, timezone, tzinfo
+from importlib.resources import files
 from pathlib import Path
 from types import ModuleType
 from typing import Any
 
 import pytest
 
-from readsync import EventLog, __version__, load_bundled_set, new_data_key
+from readsync import EventLog, __version__, load_bundled_set, load_stimulus_set, new_data_key
 from readsync.text import Passage
 from readsync.webcam import GazeSignals
 
@@ -471,6 +472,29 @@ def test_the_demo_shows_another_bundled_set_by_name(
     events = _run_main(demo, monkeypatch, tmp_path, "--stimuli", "naturalistic_en", "--seed", "2")
     chosen = load_bundled_set("naturalistic_en").presentation_list(0, seed=2)
     assert _shown(events) == [item.passage.id for item in chosen]
+
+
+def test_the_demo_shows_one_list_of_a_paired_file_given_by_path(
+    demo: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    path = tmp_path / "paired.json"
+    path.write_bytes((files("readsync") / "stimulus_sets" / "controlled_freq_en.json").read_bytes())
+    events = _run_main(
+        demo, monkeypatch, tmp_path, "--stimuli", str(path), "--list", "1", "--seed", "3"
+    )
+    chosen = load_stimulus_set(path).presentation_list(1, seed=3)
+    assert _shown(events) == [item.passage.id for item in chosen]
+
+
+def test_the_demo_refuses_a_file_with_faulty_annotation_before_it_opens_a_log(
+    demo: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    path = tmp_path / "faulty.json"
+    item = {"id": "p1", "text": "the cat sat on the mat", "target": {"word_index": 9}}
+    path.write_text(json.dumps({"items": [item]}), encoding="utf-8")
+    with pytest.raises(ValueError, match="outside the passage"):
+        _run_main(demo, monkeypatch, tmp_path, "--stimuli", str(path))
+    assert not (tmp_path / "data").exists()
 
 
 def test_without_options_the_demo_shows_list_0_in_a_new_order_and_records_it(
