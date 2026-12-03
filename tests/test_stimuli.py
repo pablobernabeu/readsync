@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import string
 import unicodedata
 import warnings
@@ -185,6 +186,45 @@ def test_the_length_build_keeps_a_pair_exactly_at_the_zipf_limit() -> None:
     # 4.87 - 4.27 is 0.6000000000000005 in floating point.
     build = _length_build({"cat": 4.87, "elephant": 4.27}, [("cat", "elephant")])
     assert [item["id"] for item in build.build_length()["items"]] == ["T1s", "T1l"]
+
+
+def test_the_length_build_drops_a_pair_just_over_the_zipf_limit(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    build = _length_build({"cat": 4.88, "elephant": 4.27}, [("cat", "elephant")])
+    assert build.build_length()["items"] == []
+    assert "drop T1: zipf gap 0.61 > 0.6" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("short", "long", "warns"), [(4.87, 4.77, False), (4.94, 4.80, True), (4.50, 4.90, True)]
+)
+def test_the_length_build_warns_when_the_means_differ_by_more_than_the_limit(
+    capsys: pytest.CaptureFixture[str], short: float, long: float, warns: bool
+) -> None:
+    # In floating point, 4.87 - 4.77 is 0.10000000000000053.
+    zipfs = {"cat": short, "dog": short, "elephant": long, "crocodile": long}
+    _length_build(zipfs, [("cat", "elephant"), ("dog", "crocodile")]).build_length()
+    assert ("warning: the condition means differ" in capsys.readouterr().out) is warns
+
+
+def test_the_bundled_sets_hold_the_build_scripts_frames() -> None:
+    # CI installs no frequency source, so the texts are compared without a rebuild.
+    # The order matters too, because the lists alternate the conditions over it.
+    build = _build_script()
+    for path, frames, keys in (
+        (_LENGTH, build.LENGTH_PAIRS, (("s", "short"), ("l", "long"))),
+        (_CONTROLLED, build.PAIRS, (("h", "hi"), ("l", "lo"))),
+    ):
+        texts = [(item.passage.id, item.passage.text) for item in load_stimulus_set(path).items]
+        assert texts == [(f"{f['pair']}{s}", f[k]) for f in frames for s, k in keys]
+
+
+def test_the_readme_gives_the_means_the_length_build_recorded() -> None:
+    means = re.findall(r"\d\.\d\d and \d\.\d\d", load_stimulus_set(_LENGTH).design)
+    readme = (_STIMULI / "README.md").read_text(encoding="utf-8")
+    assert len(means) == 3
+    assert all(pair in readme for pair in means)
 
 
 def test_the_length_build_reports_and_records_the_condition_means(
