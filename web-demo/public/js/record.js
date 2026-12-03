@@ -42,7 +42,8 @@ export function gazeCounts(events) {
 }
 
 // The calibration event's detail. The eye features depend on the camera's
-// resolution as well as on the window, so both are recorded.
+// resolution, and the calibration targets are placed at fractions of the
+// window. A calibration holds only for both, so both are recorded.
 export function calibrationDetail(cvError, accepted, viewport, dpr, camera) {
   return (
     `cv_error=${cvError.toFixed(4)} accepted=${accepted} ` +
