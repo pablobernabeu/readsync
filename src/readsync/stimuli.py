@@ -27,8 +27,9 @@ EEG stream. The text of each passage and question is put in Unicode NFC form, so
 an accented letter is one character, as a fixed-width layout counts it.
 
 The materials are the experimenter's responsibility. A controlled reading study
-needs items matched on length, frequency and other properties. The bundled sets
-are described in stimuli/README.md.
+needs items matched on length, frequency and other properties. readsync ships
+three sets. :func:`load_bundled_set` loads them by name, and the repository's
+stimuli/README.md describes them.
 """
 
 from __future__ import annotations
@@ -42,12 +43,26 @@ import unicodedata
 import warnings
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from importlib.resources import as_file, files
 from pathlib import Path
 from typing import Any, Literal
 
 from .text import Passage, Region
 
-__all__ = ["Question", "StimulusItem", "StimulusSet", "load_stimulus_set", "load_passages"]
+__all__ = [
+    "Question",
+    "StimulusItem",
+    "StimulusSet",
+    "load_stimulus_set",
+    "load_passages",
+    "load_bundled_set",
+    "BUNDLED_SETS",
+]
+
+#: The names of the stimulus sets that ship with readsync, which
+#: :func:`load_bundled_set` loads. Each is the stem of a JSON file that
+#: stimuli/build_stimuli.py writes into the package's ``stimulus_sets`` folder.
+BUNDLED_SETS: tuple[str, ...] = ("controlled_freq_en", "controlled_length_en", "naturalistic_en")
 
 _ROLES = ("target", "comparison")
 # The fields the format defines at each level of a stimulus file.
@@ -665,3 +680,34 @@ def load_stimulus_set(path: str | Path) -> StimulusSet:
         design=str(meta.get("design", "")),
         items=items,
     )
+
+
+def load_bundled_set(name: str) -> StimulusSet:
+    """Load one of the stimulus sets that ship with readsync.
+
+    The sets are installed with the package, so a script loads them by name,
+    from any working directory and without a copy of the repository. They suit
+    development and piloting. In the two controlled sets, the predictability
+    of each target in its frame has not been normed, so a study norms it, by
+    cloze or with a language model, before either contrast is analysed. The
+    repository's stimuli/README.md describes each set, its licence and how a
+    study rebuilds the sets with its own frequency norm.
+
+    Parameters
+    ----------
+    name:
+        The name of a set in :data:`BUNDLED_SETS`, such as
+        ``"naturalistic_en"``, without the ``.json`` suffix.
+
+    The file is read and checked by :func:`load_stimulus_set`. Raises
+    ``ValueError``, naming the bundled sets, for any other name.
+    """
+    if name not in BUNDLED_SETS:
+        raise ValueError(
+            f"unknown stimulus set {name!r}: the bundled sets are "
+            f"{', '.join(BUNDLED_SETS[:-1])} and {BUNDLED_SETS[-1]}"
+        )
+    # Where the package is imported from a zip archive, no file on disk holds
+    # the set, so as_file writes a temporary copy for load_stimulus_set to open.
+    with as_file(files("readsync") / "stimulus_sets" / f"{name}.json") as path:
+        return load_stimulus_set(path)

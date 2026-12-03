@@ -9,6 +9,7 @@ import string
 import sys
 import unicodedata
 import warnings
+import zipfile
 from collections import Counter
 from importlib.resources import files
 from pathlib import Path
@@ -16,7 +17,15 @@ from types import ModuleType
 
 import pytest
 
-from readsync.stimuli import StimulusItem, StimulusSet, load_passages, load_stimulus_set
+import readsync
+from readsync.stimuli import (
+    BUNDLED_SETS,
+    StimulusItem,
+    StimulusSet,
+    load_bundled_set,
+    load_passages,
+    load_stimulus_set,
+)
 from readsync.text import FixedWidthLayout, Passage, interest_areas
 
 _ROOT = Path(__file__).resolve().parent.parent
@@ -156,7 +165,7 @@ def test_no_target_word_recurs_in_another_bundled_item() -> None:
     # A target read again elsewhere in a session would carry a repetition effect.
     # The check uses the build script's own definitions of a word and its forms.
     build = _build_script()
-    items = [i for path in (_CONTROLLED, _LENGTH, _NATURAL) for i in load_stimulus_set(path).items]
+    items = [i for name in BUNDLED_SETS for i in load_stimulus_set(_SETS / f"{name}.json").items]
 
     def group(item: StimulusItem) -> str:
         return str(item.properties.get("pair", item.passage.id))
@@ -568,6 +577,43 @@ def test_the_browser_demo_uses_the_bundled_frequency_set() -> None:
     assert demo.read_bytes() == _CONTROLLED.read_bytes()
 
 
+def test_bundled_sets_names_every_set_in_the_package() -> None:
+    found = sorted(path.name for path in _SETS.iterdir())
+    assert found == sorted(f"{name}.json" for name in BUNDLED_SETS)
+
+
+@pytest.mark.parametrize("name", BUNDLED_SETS)
+def test_each_bundled_set_loads_by_name(name: str) -> None:
+    assert load_bundled_set(name) == load_stimulus_set(_SETS / f"{name}.json")
+
+
+def test_an_unknown_set_name_is_refused_with_the_names_of_the_bundled_sets() -> None:
+    # A file name is the likeliest mistake.
+    message = (
+        "unknown stimulus set 'controlled_freq_en.json': the bundled sets are "
+        "controlled_freq_en, controlled_length_en and naturalistic_en"
+    )
+    with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
+        load_bundled_set("controlled_freq_en.json")
+
+
+def test_a_bundled_set_loads_from_a_package_in_a_zip_archive(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # No file on disk holds the set, so load_stimulus_set cannot open it directly.
+    archive = tmp_path / "readsync.zip"
+    with zipfile.ZipFile(archive, "w") as bundle:
+        bundle.writestr("readsync/stimulus_sets/naturalistic_en.json", _NATURAL.read_bytes())
+    monkeypatch.setattr("readsync.stimuli.files", lambda package: zipfile.Path(archive) / package)
+    assert load_bundled_set("naturalistic_en") == load_stimulus_set(_NATURAL)
+
+
+def test_the_package_exports_the_bundled_set_loader() -> None:
+    assert readsync.load_bundled_set is load_bundled_set
+    assert readsync.BUNDLED_SETS is BUNDLED_SETS
+    assert {"load_bundled_set", "BUNDLED_SETS"} <= set(readsync.__all__)
+
+
 @pytest.mark.parametrize(
     ("items", "message"),
     [
@@ -853,11 +899,11 @@ def test_a_field_close_only_to_a_field_present_loads_with_a_warning(tmp_path: Pa
     ]
 
 
-@pytest.mark.parametrize("path", [_CONTROLLED, _LENGTH, _NATURAL])
-def test_the_bundled_sets_load_without_warnings(path: Path) -> None:
+@pytest.mark.parametrize("name", BUNDLED_SETS)
+def test_the_bundled_sets_load_without_warnings(name: str) -> None:
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        load_stimulus_set(path)
+        load_bundled_set(name)
 
 
 def test_every_documented_field_loads_without_a_warning(tmp_path: Path) -> None:
