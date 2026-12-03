@@ -9,16 +9,21 @@ browser demo on the same cases.
 from __future__ import annotations
 
 import csv
+import hashlib
 import importlib.util
+import json
+import platform
+import re
 import sys
 import time
+from dataclasses import asdict
 from pathlib import Path
 from types import ModuleType
 from typing import Any
 
 import pytest
 
-from readsync import EventLog, new_data_key
+from readsync import EventLog, __version__, new_data_key
 from readsync.text import Passage
 from readsync.webcam import GazeSignals
 
@@ -280,3 +285,20 @@ def test_each_calibration_records_the_cameras_resolution(
     ]
     (calibration,) = [r for r in rows if r["type"] == "calibration"]
     assert calibration["camera"] == "640x480"
+
+
+def test_the_session_start_records_the_software_and_materials(
+    demo: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    rows = _run_main(demo, monkeypatch, tmp_path)
+    (start,) = [r for r in rows if r["type"] == "session_start"]
+    assert json.loads(start["software"]) == {
+        "readsync": __version__,
+        "python": platform.python_version(),
+        "platform": platform.platform(),
+    }
+    assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", start["started_utc"])
+    assert json.loads(start["layout"]) == asdict(demo.LAYOUT)
+    assert json.loads(start["passages_sha256"]) == {
+        "p1": hashlib.sha256(_TEXT.encode("utf-8")).hexdigest()
+    }

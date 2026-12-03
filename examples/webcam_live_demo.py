@@ -38,8 +38,12 @@ Controls:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import math
+import platform
 import time
+from dataclasses import asdict
+from datetime import datetime, timezone
 from pathlib import Path
 
 import cv2
@@ -48,6 +52,7 @@ import numpy as np
 from readsync import (
     EventLog,
     FixedWidthLayout,
+    __version__,
     interest_areas,
     load_passages,
     locate,
@@ -98,6 +103,9 @@ EMA_ALPHA = 0.35
 # Give up on a camera that stops returning frames rather than spin forever.
 MAX_DROPPED_FRAMES = 300
 
+# The layout of the passages on the screen, which the session's start records.
+LAYOUT = FixedWidthLayout(char_width=20, line_height=54, max_chars_per_line=54, x0=90, y0=210)
+
 HERE = Path(__file__).resolve().parent
 DEFAULT_MODEL = HERE.parent / "models" / "face_landmarker.task"
 DEFAULT_STIMULI = HERE.parent / "stimuli" / "controlled_freq_en.json"
@@ -108,6 +116,28 @@ def _read_rgb(cap: cv2.VideoCapture) -> tuple[np.ndarray | None, np.ndarray | No
     if not ok:
         return None, None
     return bgr, cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+
+
+def _provenance(passages: list) -> dict[str, object]:
+    """What ``session_start`` records about the software and the materials.
+
+    The fields are those that :class:`readsync.ReadingSession` records, computed
+    in the same way. ``load_passages`` refuses an id that appears twice, so each
+    id names one text.
+    """
+    return {
+        "passages_sha256": {
+            p.id: hashlib.sha256(p.text.encode("utf-8")).hexdigest() for p in passages
+        },
+        "layout": asdict(LAYOUT),
+        "software": {
+            "readsync": __version__,
+            "python": platform.python_version(),
+            # The platform string gives the operating system, its release and the
+            # processor, never the computer's name or its user.
+            "platform": platform.platform(),
+        },
+    }
 
 
 def _usable(signals: GazeSignals | None) -> bool:
@@ -228,10 +258,9 @@ def run_reading(
     ``clock`` is the ``time.perf_counter`` value at the start of the session, so
     times stay on one session clock across recalibrations.
     """
-    layout = FixedWidthLayout(char_width=20, line_height=54, max_chars_per_line=54, x0=90, y0=210)
     for idx in range(start, len(passages)):
         passage = passages[idx]
-        areas = interest_areas(passage.words, layout)
+        areas = interest_areas(passage.words, LAYOUT)
         log.append({"type": "passage_onset", "t": time.perf_counter() - clock,
                     "passage": passage.id})
         current_word: int | None = None
@@ -350,6 +379,7 @@ def main() -> None:
         return
 
     passages = load_passages(args.stimuli)
+    provenance = _provenance(passages)
     # In a study, keep both keys apart from the data. Here they are generated for
     # the demonstration only.
     data_key = new_data_key()
@@ -371,7 +401,13 @@ def main() -> None:
     clock = time.perf_counter()
     status = "aborted"
     try:
-        log.append({"type": "session_start", "t": 0.0, "participant": participant})
+        log.append({
+            "type": "session_start",
+            "t": 0.0,
+            "participant": participant,
+            "started_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            **provenance,
+        })
         index = 0
         while True:
             signals: list[GazeSignals] = []
