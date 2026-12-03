@@ -350,6 +350,7 @@ def test_regions_and_questions_load_and_validate(tmp_path: Path) -> None:
     item = load_stimulus_set(path).items[0]
     assert [r.id for r in item.regions] == ["target", "control"]
     assert item.regions[0].layer == "decoding"
+    assert item.regions[0].role == "target"
     assert item.regions[1].role == "comparison"
     assert item.questions[0].region == "target"
     assert item.questions[0].answer is True
@@ -500,6 +501,21 @@ def test_the_browser_demo_uses_the_bundled_frequency_set() -> None:
             "region id must be a string or an integer",
         ),
         (
+            [{"id": "a", "text": "one two",
+              "regions": [{"id": True, "start": 0, "end": 1, "layer": "x"}]}],
+            "region id must be a string or an integer",
+        ),
+        (
+            [{"id": "a", "text": "one two",
+              "regions": [{"id": "r", "start": 0, "end": 1.9, "layer": "x"}]}],
+            "region 'r': end must be an integer",
+        ),
+        (
+            [{"id": "a", "text": "one two", "target": {"word_index": 0.9}}],
+            "target word_index must be an integer",
+        ),
+        ([{"id": "a", "text": "one two", "words": [{"index": -1, "zipf": 4.0}]}], "outside"),
+        (
             [{"id": "a", "text": "one two", "words": [{"index": 0.9, "zipf": 4.0}]}],
             "word frequency index must be an integer",
         ),
@@ -511,6 +527,16 @@ def test_the_browser_demo_uses_the_bundled_frequency_set() -> None:
         (
             [{"id": "a", "text": "one two",
               "questions": [{"id": None, "text": "Q?", "answer": True}]}],
+            "question id must be a string or an integer",
+        ),
+        (
+            [{"id": "a", "text": "one two",
+              "questions": [{"id": True, "text": "Q?", "answer": True}]}],
+            "question id must be a string or an integer",
+        ),
+        (
+            [{"id": "a", "text": "one two",
+              "questions": [{"id": 1.5, "text": "Q?", "answer": True}]}],
             "question id must be a string or an integer",
         ),
         # Each per-word frequency entry must name its word of the text, once.
@@ -602,6 +628,14 @@ def test_the_browser_demo_uses_the_bundled_frequency_set() -> None:
             "target: unknown field 'lenght'; did you mean 'length'",
         ),
         (
+            [{"id": "a", "text": "one two", "target": {"word_index": 1, "wrd": "one"}}],
+            "target: unknown field 'wrd'; did you mean 'word'",
+        ),
+        (
+            [{"id": "a", "text": "one two", "target": {"word_index": 1, "zpf": 4.0}}],
+            "target: unknown field 'zpf'; did you mean 'zipf'",
+        ),
+        (
             [{"id": "a", "text": "one two", "words": [{"index": 1, "text": "two", "zpf": 4.0}]}],
             "an entry in 'words': unknown field 'zpf'; did you mean 'zipf'",
         ),
@@ -691,6 +725,48 @@ def test_other_unknown_item_and_set_fields_load_with_a_warning(tmp_path: Path) -
     assert all(w.filename == __file__ for w in caught)
 
 
+def test_a_field_close_only_to_a_field_present_loads_with_a_warning(tmp_path: Path) -> None:
+    # 'word' and 'region' are close to 'words' and 'regions', which the item has,
+    # and 'version' is not close enough to 'question' to count as its misspelling.
+    item = {"id": "a", "text": "one two", "words": [{"index": 0, "zipf": 5.0}], "word": "two",
+            "regions": [], "region": "r", "version": 2}
+    path = tmp_path / "set.json"
+    path.write_text(json.dumps({"items": [item]}), encoding="utf-8")
+    with pytest.warns(UserWarning) as caught:
+        load_stimulus_set(path)
+    assert [str(w.message) for w in caught] == [
+        "item 'a': ignoring unknown field 'region'",
+        "item 'a': ignoring unknown field 'version'",
+        "item 'a': ignoring unknown field 'word'",
+    ]
+
+
+@pytest.mark.parametrize("path", [_CONTROLLED, _LENGTH, _NATURAL])
+def test_the_bundled_sets_load_without_warnings(path: Path) -> None:
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        load_stimulus_set(path)
+
+
+def test_every_documented_field_loads_without_a_warning(tmp_path: Path) -> None:
+    # A documented field missing from the loader's list of fields would load with
+    # a false warning that it is ignored, and its misspellings would load too.
+    data = {"name": "n", "language": "en", "license": "CC0-1.0", "source": "s",
+            "citation": ["c"], "design": "d", "passages": [
+        {"id": "a", "text": "one two", "condition": "x", "pair": "p",
+         "target": {"word_index": 1, "word": "two", "zipf": 4.0, "length": 3},
+         "words": [{"index": 0, "text": "one", "zipf": 5.0}],
+         "regions": [{"id": "r", "start": 0, "end": 1, "layer": "x", "role": "target"}],
+         "questions": [{"id": "q", "text": "Q?", "answer": True, "kind": "literal", "region": "r"}],
+         "question_position": "before"},
+        {"id": "b", "text": "three", "question": "Q?", "answer": False}]}
+    path = tmp_path / "set.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        load_stimulus_set(path)
+
+
 def test_an_unknown_field_in_a_words_entry_loads_with_a_warning(tmp_path: Path) -> None:
     words = [
         {"index": 0, "text": "one", "zipf": 5.0, "surprisal": 7.2},
@@ -722,6 +798,12 @@ def test_null_question_and_answer_mean_no_question(tmp_path: Path) -> None:
     item = {"id": "a", "text": "one two", "question": None, "answer": None}
     path.write_text(json.dumps({"items": [item]}), encoding="utf-8")
     assert load_stimulus_set(path).items[0].questions == []
+
+
+def test_null_single_question_fields_beside_a_questions_list(tmp_path: Path) -> None:
+    stim = _set_of(tmp_path, [{"id": "a", "text": "one two", "question": None, "answer": None,
+                               "questions": [{"text": "Two?", "answer": True}]}])
+    assert [q.text for q in stim.items[0].questions] == ["Two?"]
 
 
 def test_null_lists_mean_no_annotation(tmp_path: Path) -> None:
