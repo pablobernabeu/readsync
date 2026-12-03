@@ -549,8 +549,9 @@ class ReadingSession:
             "software": {
                 "readsync": __version__,
                 "python": platform.python_version(),
-                # The platform string gives the operating system, its release
-                # and the processor, never the computer's name or its user.
+                # The platform string names the operating system and its
+                # release and, on Linux and macOS, the machine's architecture.
+                # It never names the computer or its user.
                 "platform": platform.platform(),
             },
         }
