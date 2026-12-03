@@ -57,6 +57,10 @@ class PsychoPyPresenter:
         Colours, named or as PsychoPy colour values.
     monitor:
         The name of the PsychoPy monitor profile.
+
+    Once the window is open, ``refresh_hz`` is the display's refresh rate as
+    PsychoPy measured it, rounded to two decimals, or ``None`` when PsychoPy
+    could not measure a stable rate.
     """
 
     def __init__(
@@ -79,6 +83,9 @@ class PsychoPyPresenter:
         self.text_color = text_color
         self.monitor = monitor
         self.letter_height = letter_height
+        self.refresh_hz: float | None = None
+        self._psychopy_version: str | None = None
+        self._dropped_at_start: int | None = None
         self._win: Any = None
         self._clock: Any = None
         self._keyboard: Any = None
@@ -89,6 +96,7 @@ class PsychoPyPresenter:
         if self._win is not None:
             return
         try:
+            import psychopy
             from psychopy import core, visual
             from psychopy.hardware import keyboard
         except ImportError as exc:
@@ -96,6 +104,8 @@ class PsychoPyPresenter:
                 "PsychoPy is not installed. Install the 'present' extra "
                 '(pip install "readsync[present]") to run on a screen.'
             ) from exc
+        version = getattr(psychopy, "__version__", None)
+        self._psychopy_version = version if isinstance(version, str) else None
         self._visual = visual
         self._win = visual.Window(
             size=list(self.size),
@@ -104,6 +114,9 @@ class PsychoPyPresenter:
             color=self.background,
             monitor=self.monitor,
             allowGUI=not self.fullscreen,
+            # The refresh rate is measured below, once the window has the right
+            # size, so that PsychoPy measures it only once.
+            checkTiming=False,
         )
         # On a Retina display, win.size counts the display's pixels, two to a
         # point, while PsychoPy draws a pix unit one point wide. The window is
@@ -119,6 +132,16 @@ class PsychoPyPresenter:
                 "away from their interest areas. Set size to the display's resolution, "
                 "which on a Retina display is the resolution it looks like, in points."
             )
+        # The session polls the tracker once per frame, so the refresh rate
+        # bounds the rate of the gaze in the log.
+        rate = self._win.getActualFrameRate()
+        self.refresh_hz = None if rate is None else round(float(rate), 2)
+        # PsychoPy makes these settings when it measures the rate itself,
+        # guessing 60 Hz when it cannot. A flip more than 1.2 periods after the
+        # previous one then counts as a dropped frame.
+        period = 1.0 / 60 if rate is None else 1.0 / float(rate)
+        self._win.monitorFramePeriod = period
+        self._win.refreshThreshold = 1.2 * period
         self._clock = core.Clock()
         self._keyboard = keyboard.Keyboard()
 
@@ -147,6 +170,10 @@ class PsychoPyPresenter:
             for area in areas
         ]
         self._keyboard.clearEvents()
+        # Frame intervals are recorded during passages only, so that the time
+        # between passages does not count as dropped frames.
+        self._win.recordFrameIntervals = True
+        self._dropped_at_start = int(self._win.nDroppedFrames)
 
     def tick(self) -> tuple[float, bool]:
         for stim in self._stims:
@@ -159,14 +186,33 @@ class PsychoPyPresenter:
     def end_passage(self) -> None:
         self._stims = []
         if self._win is not None:
+            self._win.recordFrameIntervals = False
             self._win.flip()
 
+    def dropped_frames(self) -> int | None:
+        """The frames dropped since :meth:`start_passage`, or ``None`` if unknown.
+
+        PsychoPy counts a frame as dropped when it is flipped more than 1.2
+        refresh periods after the previous one. Without a measured refresh rate
+        that period is a guess, so ``None`` is returned, as it is before the
+        first passage.
+        """
+        if self._win is None or self.refresh_hz is None or self._dropped_at_start is None:
+            return None
+        return int(self._win.nDroppedFrames) - self._dropped_at_start
+
     def describe(self) -> dict[str, object]:
-        """The settings the session records with its start."""
+        """The settings the session records with its start.
+
+        ``psychopy`` is PsychoPy's version and ``refresh_hz`` the measured
+        refresh rate. Both are ``None`` until the window opens.
+        """
         return {
             "presenter": "psychopy",
+            "psychopy": self._psychopy_version,
             "size": list(self.size),
             "fullscreen": self.fullscreen,
+            "refresh_hz": self.refresh_hz,
             "font": self.font,
             "letter_height": self.letter_height,
         }

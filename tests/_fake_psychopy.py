@@ -30,6 +30,8 @@ class Window:
         size: list[int],
         actual: tuple[int, int] | None = None,
         retina: bool = False,
+        frame_rate: float | None = 60.0,
+        checkTiming: bool = True,
         **_: Any,
     ) -> None:
         # As in PsychoPy, a window on a Retina display reports its size in the
@@ -40,6 +42,38 @@ class Window:
         self.events: list[str] = []
         self._on_flip: list[Any] = []
         self.closed = False
+        # The rate that getActualFrameRate measures, None when it finds none,
+        # and the frame intervals that the flips take while they are recorded.
+        self.frame_rate = frame_rate
+        self.measurements = 0
+        self.intervals: list[float] = []
+        self.frameIntervals: list[float] = []
+        self.nDroppedFrames = 0
+        self._record = False
+        self._just_turned_on = False
+        # PsychoPy's Window measures the rate as it opens when checkTiming is
+        # set, and otherwise keeps these values.
+        self.refreshThreshold = 1.0
+        self.monitorFramePeriod = 0.0
+        if checkTiming:
+            rate = self.getActualFrameRate()
+            self.monitorFramePeriod = 1.0 / 60 if rate is None else 1.0 / rate
+            self.refreshThreshold = 1.2 * self.monitorFramePeriod
+
+    def getActualFrameRate(self) -> float | None:
+        self.measurements += 1
+        return self.frame_rate
+
+    @property
+    def recordFrameIntervals(self) -> bool:
+        return self._record
+
+    @recordFrameIntervals.setter
+    def recordFrameIntervals(self, value: bool) -> None:
+        # As in PsychoPy, the flip after recording is turned on starts the
+        # timing and is not counted.
+        self._just_turned_on = not self._record and value
+        self._record = value
 
     def callOnFlip(self, function: Any) -> None:
         self._on_flip.append(function)
@@ -49,6 +83,15 @@ class Window:
             function()
         self._on_flip = []
         self.events.append("flip")
+        if not self._record:
+            return
+        if self._just_turned_on:
+            self._just_turned_on = False
+            return
+        interval = self.intervals.pop(0) if self.intervals else self.monitorFramePeriod
+        self.frameIntervals.append(interval)
+        if interval > self.refreshThreshold:
+            self.nDroppedFrames += 1
 
     def close(self) -> None:
         self.closed = True
@@ -95,19 +138,26 @@ class Keyboard:
 
 
 def install(
-    monkeypatch: Any, *, actual_size: tuple[int, int] | None = None, retina: bool = False
+    monkeypatch: Any,
+    *,
+    actual_size: tuple[int, int] | None = None,
+    retina: bool = False,
+    frame_rate: float | None = 60.0,
 ) -> None:
     """Put the fake modules in ``sys.modules`` for the duration of a test.
 
     ``actual_size`` is the size the window reports, whatever size was asked
     for, and ``retina`` opens windows as on a Mac with a Retina display.
+    ``frame_rate`` is the refresh rate that windows measure, or ``None`` for a
+    display whose rate PsychoPy cannot measure.
     """
     psychopy = types.ModuleType("psychopy")
+    psychopy.__version__ = "2026.2.5"  # type: ignore[attr-defined]
     core = types.ModuleType("psychopy.core")
     core.Clock = Clock  # type: ignore[attr-defined]
     visual = types.ModuleType("psychopy.visual")
     visual.Window = lambda **kw: Window(  # type: ignore[attr-defined]
-        actual=actual_size, retina=retina, **kw
+        actual=actual_size, retina=retina, frame_rate=frame_rate, **kw
     )
     visual.TextStim = TextStim  # type: ignore[attr-defined]
     hardware = types.ModuleType("psychopy.hardware")

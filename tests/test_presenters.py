@@ -173,3 +173,54 @@ def test_a_question_ignores_keys_other_than_y_and_n(monkeypatch: pytest.MonkeyPa
     ]
     response = presenter.ask(Question(id="q", text="Was it red?", answer=True))
     assert (response.response_time, response.response) == (0.9, True)
+
+
+def test_the_refresh_rate_is_measured_once_when_the_window_opens(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tests import _fake_psychopy
+
+    _fake_psychopy.install(monkeypatch, frame_rate=143.856)
+    presenter = PsychoPyPresenter(size=(800, 600), fullscreen=False)
+    assert presenter.describe()["refresh_hz"] is None  # no window yet
+    presenter._ensure_window()
+    assert presenter._win.measurements == 1
+    settings = presenter.describe()
+    assert (settings["refresh_hz"], settings["psychopy"]) == (143.86, "2026.2.5")
+    # A flip more than 1.2 measured periods after the previous one is dropped.
+    assert presenter._win.refreshThreshold == pytest.approx(1.2 / 143.856)
+
+
+def test_dropped_frames_are_counted_per_passage(monkeypatch: pytest.MonkeyPatch) -> None:
+    from tests import _fake_psychopy
+
+    _fake_psychopy.install(monkeypatch, frame_rate=60.0)
+    presenter = PsychoPyPresenter(size=(800, 600), fullscreen=False)
+    assert presenter.dropped_frames() is None  # no passage yet
+    for intervals, dropped in (([1 / 60, 2.5 / 60, 1 / 60, 3 / 60], 2), ([5 / 60], 1)):
+        presenter.start_passage(Passage(id="p", text="hello"), [])
+        presenter._win.intervals = list(intervals)
+        presenter._keyboard.script = [[] for _ in intervals] + [
+            [_fake_psychopy.KeyPress("space", 0.1)]
+        ]
+        # The first flip of a passage starts the timing, so the time since the
+        # previous passage is not counted.
+        while not presenter.tick()[1]:
+            pass
+        assert presenter.dropped_frames() == dropped
+        presenter.end_passage()
+        assert not presenter._win.recordFrameIntervals
+
+
+def test_an_unmeasured_refresh_rate_leaves_dropped_frames_unknown(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tests import _fake_psychopy
+
+    _fake_psychopy.install(monkeypatch, frame_rate=None)
+    presenter = PsychoPyPresenter(size=(800, 600), fullscreen=False)
+    presenter.start_passage(Passage(id="p", text="hello"), [])
+    assert presenter.describe()["refresh_hz"] is None
+    assert presenter.dropped_frames() is None
+    # PsychoPy's own guess of 60 Hz still sets the threshold for its warnings.
+    assert presenter._win.refreshThreshold == pytest.approx(1.2 / 60)
