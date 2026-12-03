@@ -1075,3 +1075,124 @@ def test_a_drift_check_that_the_tracker_asks_to_repeat_runs_again_before_recordi
         ("calibration", None, None),
         ("drift_check", 0, 0.3),
     ]
+
+
+def test_session_markers_and_events_carry_the_default_trigger_codes(tmp_path: Path) -> None:
+    sink = NullMarkerSink()
+    log = EventLog(tmp_path / "s.log", key=new_data_key())
+    # The text sits where the NullTracker's synthetic gaze sweeps, so words are entered.
+    ReadingSession(
+        participant="p",
+        tracker=NullTracker(width=1920, height=1080),
+        presenter=HeadlessPresenter(seconds_per_passage=0.5, rate_hz=30),
+        log=log,
+        marker_sink=sink,
+        layout=FixedWidthLayout(
+            char_width=16, line_height=40, max_chars_per_line=80, x0=50, y0=525
+        ),
+    ).run([Passage(id="p1", text="the cat sat on the mat")])
+    events = log.events()
+    start = next(e for e in events if e["type"] == "session_start")
+    assert start["trigger_codes"] == {
+        "passage_onset": 10, "passage_offset": 11, "prompt": 20, "response": 30,
+    }
+    assert [(e["type"], e["code"]) for e in events if "code" in e] == [
+        ("passage_onset", 10), ("passage_offset", 11),
+    ]
+    assert [(m.label, m.code) for m in sink.markers if m.code is not None] == [
+        ("passage_onset", 10), ("passage_offset", 11),
+    ]
+    assert any(m.label == "word_enter" for m in sink.markers)
+    with log_to_csv(log, tmp_path / "s.csv").open(encoding="utf-8", newline="") as fh:
+        rows = list(csv.DictReader(fh))
+    assert [(row["type"], row["code"]) for row in rows if row["code"]] == [
+        ("passage_onset", "10"), ("passage_offset", "11"),
+    ]
+
+
+def test_prompts_and_responses_carry_their_trigger_codes(tmp_path: Path) -> None:
+    session, log, _ = _annotated_session(tmp_path, question_position="before")
+    session.run_items([_annotated_item(question_position="before")])
+    sent = session.marker_sink
+    assert isinstance(sent, NullMarkerSink)
+    expected = [
+        ("prompt", "q1", 20), ("prompt", "q2", 20), ("response", "q1", 30), ("response", "q2", 30),
+    ]
+    assert [
+        (e["type"], e["question"], e["code"])
+        for e in log.events()
+        if e["type"] in ("prompt", "response")
+    ] == expected
+    assert [
+        (m.label, m.meta["question"], m.code)
+        for m in sent.markers
+        if m.label in ("prompt", "response")
+    ] == expected
+
+
+@pytest.mark.parametrize("off", [None, {}], ids=["None", "empty"])
+def test_a_session_without_trigger_codes_sends_and_logs_none(
+    tmp_path: Path, off: dict[str, int] | None
+) -> None:
+    sink = NullMarkerSink()
+    log = EventLog(tmp_path / "s.log", key=new_data_key())
+    ReadingSession(
+        participant="p",
+        tracker=NullTracker(),
+        presenter=HeadlessPresenter(seconds_per_passage=0.1),
+        log=log,
+        marker_sink=sink,
+        trigger_codes=off,
+    ).run([Passage(id="p1", text="a")])
+    events = log.events()
+    assert next(e for e in events if e["type"] == "session_start")["trigger_codes"] == {}
+    assert all("code" not in e for e in events)
+    assert [m.code for m in sink.markers] == [None, None]
+
+
+@pytest.mark.parametrize(
+    ("codes", "error", "message"),
+    [
+        ({"region_enter": 40}, ValueError, "'region_enter' cannot have a trigger code"),
+        ({"passage_onset": 0}, ValueError, "must be an integer from 1 to 255, got 0"),
+        # False is not a mapping, and None is the way to send no codes.
+        (False, TypeError, "must be a mapping of marker labels to codes"),
+    ],
+    ids=["label", "code", "not a mapping"],
+)
+def test_a_bad_trigger_table_is_refused_before_the_tracker_connects(
+    tmp_path: Path, codes: object, error: type[Exception], message: str
+) -> None:
+    tracker = _Recorder()
+    with pytest.raises(error, match=message):
+        ReadingSession(
+            participant="p",
+            tracker=tracker,
+            presenter=HeadlessPresenter(),
+            log=EventLog(tmp_path / "s.log", key=new_data_key()),
+            trigger_codes=codes,  # type: ignore[arg-type]
+        )
+    assert tracker.calls == []
+
+
+def test_a_session_keeps_the_trigger_table_it_checked(tmp_path: Path) -> None:
+    codes = {"passage_onset": 1}
+    sink = NullMarkerSink()
+    log = EventLog(tmp_path / "s.log", key=new_data_key())
+    session = ReadingSession(
+        participant="p",
+        tracker=NullTracker(),
+        presenter=HeadlessPresenter(seconds_per_passage=0.1),
+        log=log,
+        marker_sink=sink,
+        trigger_codes=codes,
+    )
+    codes.update(passage_onset=0, passage_offset=2)  # changed after the check
+    with pytest.raises(TypeError):
+        session.trigger_codes["passage_offset"] = 2  # type: ignore[index]
+    session.run([Passage(id="p1", text="a")])
+    assert [(m.label, m.code) for m in sink.markers] == [
+        ("passage_onset", 1), ("passage_offset", None),
+    ]
+    start = next(e for e in log.events() if e["type"] == "session_start")
+    assert start["trigger_codes"] == {"passage_onset": 1}

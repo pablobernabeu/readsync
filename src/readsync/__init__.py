@@ -12,12 +12,18 @@ from __future__ import annotations
 from ._version import __version__
 from .export import events_to_csv, interest_areas_to_csv, log_to_csv
 from .markers import (
+    CODED_LABELS,
+    DEFAULT_TRIGGER_CODES,
+    TRIGGER_KEYWORD,
     EyeLinkMarkerSink,
+    LSLCodeSink,
     LSLMarkerSink,
     Marker,
     MarkerSink,
     MultiMarkerSink,
     NullMarkerSink,
+    TTLMarkerSink,
+    check_trigger_codes,
 )
 from .presenters import PsychoPyPresenter
 from .quality import (
@@ -116,6 +122,12 @@ __all__ = [
     "MultiMarkerSink",
     "LSLMarkerSink",
     "EyeLinkMarkerSink",
+    "LSLCodeSink",
+    "TTLMarkerSink",
+    "TRIGGER_KEYWORD",
+    "CODED_LABELS",
+    "DEFAULT_TRIGGER_CODES",
+    "check_trigger_codes",
     "WebcamTracker",
     # session
     "ReadingSession",
