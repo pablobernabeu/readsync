@@ -33,13 +33,17 @@ class PassageQuality:
     """Quality figures for one passage's recording.
 
     ``duration`` runs from the passage onset to its offset, so samples missing
-    at the start or end of a passage count as lost. ``observed_rate_hz`` is the
-    number of sample intervals over that duration, and ``sample_loss`` is the
-    share of the samples expected at ``expected_rate_hz`` that did not arrive.
-    ``largest_gap`` includes the stretches from the onset to the first sample
-    and from the last sample to the offset. ``n_stale`` counts samples that
-    repeat the previous sample's tracker time, which happens when the tracker
-    stops delivering new samples. ``complete`` is false for a passage whose
+    at the start or end of a passage count as lost. ``n_samples`` counts the
+    polled samples and ``n_stale`` those that repeat the previous sample's
+    tracker time, which happens when the tracker stops delivering new samples.
+    A stale sample does not count as received, so a link that stalls shows in
+    the figures that follow. ``observed_rate_hz`` is the number of intervals
+    between new samples over the duration, and ``sample_loss`` is the share of
+    the samples expected at ``expected_rate_hz`` that did not arrive as new
+    samples. ``largest_gap`` is the longest stretch without a new sample,
+    including the stretches from the onset to the first sample and from the
+    last new sample to the offset. ``invalid_proportion`` is the share of the
+    polled samples marked invalid. ``complete`` is false for a passage whose
     offset never arrived, after a crash or an abort, and its figures then run
     to the last sample recorded.
     """
@@ -63,9 +67,10 @@ class QualityReport:
     ``status`` is the closing ``session_end`` status, ``completed`` or
     ``aborted``, or ``None`` when the log has no closing event, as after a crash
     that left the log cut short. ``n_planned`` is the number of passages the
-    session set out to present. ``observed_rate_hz`` is the polled sample rate
-    over the recorded passages, and ``sample_loss`` compares it with
-    ``expected_rate_hz`` where one was given. Because the session polls once per
+    session set out to present. ``observed_rate_hz`` is the rate of new samples
+    over the recorded passages, and ``sample_loss`` is the share of the samples
+    expected at ``expected_rate_hz`` over those passages that did not arrive as
+    new samples, where a rate was given. Because the session polls once per
     display frame, this measures the polled stream, while the tracker's data
     file holds the full-rate record. ``calibration`` and ``drift_errors``
     collect the logged tracker checks, and ``n_responses`` and ``n_correct``
@@ -107,30 +112,34 @@ def _passage_quality(
     times = [float(e["t"]) for e in gaze]
     end = offset if offset is not None else (times[-1] if times else onset)
     duration = max(0.0, end - onset)
-    bounds = [onset, *times, end]
+    tracker_times = [e.get("tracker_t") for e in gaze]
+    # A sample that repeats the previous sample's tracker time carries no new
+    # gaze, as when the link stops delivering samples and the newest one keeps
+    # being returned. It is counted as stale and left out of the loss, the
+    # gaps and the rate.
+    new = [
+        times[i]
+        for i in range(len(gaze))
+        if i == 0 or tracker_times[i] is None or tracker_times[i] != tracker_times[i - 1]
+    ]
+    bounds = [onset, *new, end]
     gaps = [b - a for a, b in zip(bounds, bounds[1:], strict=False)]
     invalid = sum(1 for e in gaze if not e.get("valid", True))
-    tracker_times = [e.get("tracker_t") for e in gaze]
-    stale = sum(
-        1
-        for a, b in zip(tracker_times, tracker_times[1:], strict=False)
-        if a is not None and a == b
-    )
     loss = None
     if expected_rate_hz is not None:
-        loss = max(0.0, 1.0 - len(gaze) / _expected_samples(duration, expected_rate_hz))
+        loss = max(0.0, 1.0 - len(new) / _expected_samples(duration, expected_rate_hz))
     return PassageQuality(
         passage=passage,
         duration=round(duration, 3),
         n_samples=len(gaze),
         n_invalid=invalid,
         invalid_proportion=round(invalid / len(gaze), 4) if gaze else 0.0,
-        observed_rate_hz=round((len(gaze) - 1) / duration, 1)
-        if duration > 0 and len(gaze) > 1
+        observed_rate_hz=round((len(new) - 1) / duration, 1)
+        if duration > 0 and len(new) > 1
         else 0.0,
         sample_loss=round(loss, 4) if loss is not None else None,
         largest_gap=round(max(gaps), 4) if gaps else 0.0,
-        n_stale=stale,
+        n_stale=len(gaze) - len(new),
         complete=offset is not None,
     )
 
@@ -205,16 +214,17 @@ def session_quality(
             _passage_quality(current, onset, gaze, offset=None, expected_rate_hz=expected_rate_hz)
         )
     n_samples = sum(p.n_samples for p in passages)
+    n_new = sum(p.n_samples - p.n_stale for p in passages)
     invalid = sum(p.n_invalid for p in passages)
     # Every passage counts towards the session figures, including one that
     # recorded no samples, so a passage with no data shows up as loss.
     total_duration = sum(p.duration for p in passages)
-    intervals = sum(max(p.n_samples - 1, 0) for p in passages)
+    intervals = sum(max(p.n_samples - p.n_stale - 1, 0) for p in passages)
     observed = intervals / total_duration if total_duration > 0 else 0.0
     loss = None
     if expected_rate_hz is not None and passages:
         expected = sum(_expected_samples(p.duration, expected_rate_hz) for p in passages)
-        loss = max(0.0, 1.0 - n_samples / expected)
+        loss = max(0.0, 1.0 - n_new / expected)
     return QualityReport(
         participant=participant,
         session=session,

@@ -147,7 +147,10 @@ def test_a_passage_without_samples_counts_as_lost_and_stale_samples_are_counted(
     assert report.passages[0].largest_gap == 2.0
     assert report.passages[1].n_stale == 2
     assert report.n_stale == 2
-    assert report.sample_loss == pytest.approx(1 - 3 / 6)
+    # The repeats are not new samples, so p2 received one sample in three
+    # and has no new sample after its onset.
+    assert report.passages[1].largest_gap == 2.0
+    assert report.sample_loss == pytest.approx(1 - 1 / 6, abs=1e-4)
 
 
 def test_invalid_count_sums_raw_counts_not_rounded_proportions() -> None:
@@ -184,3 +187,26 @@ def test_report_carries_the_session_status_and_plan() -> None:
         "s1", "aborted", 2, 1,
     )
     assert session_quality(events[:-1]).status is None
+
+
+def test_samples_that_repeat_the_tracker_time_do_not_count_as_received() -> None:
+    # The link stops delivering new samples one second into a ten-second
+    # passage, and every later poll returns the last sample again.
+    gaze = [
+        {
+            "type": "gaze", "t": i / 60, "tracker_t": min(i, 60) / 60,
+            "x": 1.0, "y": 1.0, "valid": True,
+        }
+        for i in range(601)
+    ]
+    events = [
+        {"type": "passage_onset", "t": 0.0, "passage": "p1"},
+        *gaze,
+        {"type": "passage_offset", "t": 10.0, "passage": "p1"},
+    ]
+    report = session_quality(events, expected_rate_hz=60)
+    passage = report.passages[0]
+    assert (passage.n_samples, passage.n_stale) == (601, 540)
+    assert passage.sample_loss == report.sample_loss == pytest.approx(1 - 61 / 601, abs=1e-4)
+    assert passage.largest_gap == 9.0
+    assert passage.observed_rate_hz == report.observed_rate_hz == 6.0
