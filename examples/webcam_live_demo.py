@@ -23,6 +23,12 @@ estimate gives the reason in its detail. All events share one session clock,
 including across recalibrations, and each calibration is logged with its
 cross-validated error and the camera's resolution.
 
+The passages come from the frequency set that ships with readsync, or from the
+bundled set or stimulus file that --stimuli names. The demo shows one
+presentation list, which holds one member of each matched pair in the set.
+--list chooses the list, and --seed fixes the order, which is new on each run
+without it. The log records the order in its session_start event.
+
 Webcam gaze is coarse and noisy, so sit facing a light so that your face is evenly
 lit, keep your head reasonably still and recalibrate when prompted.
 
@@ -55,11 +61,13 @@ import cv2
 import numpy as np
 
 from readsync import (
+    BUNDLED_SETS,
     EventLog,
     FixedWidthLayout,
     __version__,
     interest_areas,
-    load_passages,
+    load_bundled_set,
+    load_stimulus_set,
     locate,
     log_to_csv,
     new_data_key,
@@ -115,7 +123,6 @@ LAYOUT = FixedWidthLayout(char_width=20, line_height=54, max_chars_per_line=54, 
 
 HERE = Path(__file__).resolve().parent
 DEFAULT_MODEL = HERE.parent / "models" / "face_landmarker.task"
-DEFAULT_STIMULI = HERE.parent / "stimuli" / "controlled_freq_en.json"
 
 
 def _read_rgb(cap: cv2.VideoCapture) -> tuple[np.ndarray | None, np.ndarray | None]:
@@ -129,10 +136,12 @@ def _provenance(passages: list) -> dict[str, object]:
     """What ``session_start`` records about the software and the materials.
 
     The fields are those that :class:`readsync.ReadingSession` records, computed
-    in the same way. ``load_passages`` refuses an id that appears twice, so each
-    id names one text.
+    in the same way. ``planned`` gives the passage ids in the order the passages
+    are to be shown. ``load_stimulus_set`` refuses an id that appears twice, so
+    each id names one text.
     """
     return {
+        "planned": [p.id for p in passages],
         "passages_sha256": {
             p.id: hashlib.sha256(p.text.encode("utf-8")).hexdigest() for p in passages
         },
@@ -388,10 +397,24 @@ def run_reading(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
+    # The raw formatter keeps the docstring's paragraphs and its indented
+    # commands, which the default formatter runs into one paragraph.
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     parser.add_argument("--camera", type=int, default=0, help="camera index")
     parser.add_argument("--model", type=Path, default=DEFAULT_MODEL, help="FaceLandmarker model")
-    parser.add_argument("--stimuli", type=Path, default=DEFAULT_STIMULI, help="stimulus JSON")
+    parser.add_argument("--stimuli", default="controlled_freq_en",
+                        help=f"bundled stimulus set ({', '.join(BUNDLED_SETS[:-1])} or "
+                             f"{BUNDLED_SETS[-1]}) or the path of a stimulus JSON file. The "
+                             "default is controlled_freq_en")
+    parser.add_argument("--list", type=int, default=0,
+                        help="presentation list to show. Each list holds one member of each "
+                             "matched pair, and a participant's running number can be given "
+                             "directly")
+    parser.add_argument("--seed", type=int, default=None,
+                        help="seed that fixes the order of the passages. Without it, the order "
+                             "differs on each run. The log records the order")
     parser.add_argument("--smoothing", type=float, default=EMA_ALPHA,
                         help="weight of each new estimate in the smoothing of the dot, in "
                              "(0, 1]. Lower is steadier but lags more. The log records "
@@ -420,7 +443,16 @@ def main() -> None:
             print(f"  curl -L -o {args.model} {FACE_LANDMARKER_URL}")
         return
 
-    passages = load_passages(args.stimuli)
+    if args.stimuli in BUNDLED_SETS:
+        stimuli = load_bundled_set(args.stimuli)
+    elif Path(args.stimuli).is_file():
+        stimuli = load_stimulus_set(args.stimuli)
+    else:
+        parser.error(
+            f"--stimuli {args.stimuli!r} is neither a bundled set "
+            f"({', '.join(BUNDLED_SETS[:-1])} or {BUNDLED_SETS[-1]}) nor a file"
+        )
+    passages = [item.passage for item in stimuli.presentation_list(args.list, seed=args.seed)]
     provenance = _provenance(passages)
     # In a study, keep both keys apart from the data. Here they are generated for
     # the demonstration only.

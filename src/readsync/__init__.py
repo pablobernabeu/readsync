@@ -45,7 +45,15 @@ from .session import (
     SessionResult,
     SetupRecord,
 )
-from .stimuli import Question, StimulusItem, StimulusSet, load_passages, load_stimulus_set
+from .stimuli import (
+    BUNDLED_SETS,
+    Question,
+    StimulusItem,
+    StimulusSet,
+    load_bundled_set,
+    load_passages,
+    load_stimulus_set,
+)
 from .storage import EventLog, IntegrityError, recover_events
 from .text import (
     FixedWidthLayout,
@@ -92,6 +100,8 @@ __all__ = [
     "locate",
     "load_passages",
     "load_stimulus_set",
+    "load_bundled_set",
+    "BUNDLED_SETS",
     "Question",
     "StimulusItem",
     "StimulusSet",

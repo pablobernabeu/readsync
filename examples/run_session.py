@@ -7,6 +7,18 @@ the events, the interest areas and a quality report. Press the space bar to
 advance through each passage. Escape stops the session, and what it recorded
 is still exported.
 
+The passages are the naturalistic set that ships with readsync, so a copy of
+this script also runs outside the repository. The session shows them in an
+order fixed by --seed, or in a new order on each run without it, and records
+the order in its session_start event. In a set of matched pairs, such as
+controlled_freq_en, --list chooses the presentation list, which holds one
+member of each pair. A study passes each participant's running number as
+--list, so that the lists rotate across participants, and gives each
+participant a seed of their own. The naturalistic set has no pairs, so every
+list holds all of its passages.
+
+    python examples/run_session.py --list 0 --seed 1
+
 Requirements:
 
     pip install -e ".[present]"      # from the repository root: PsychoPy and a display
@@ -29,7 +41,7 @@ examples/webcam_session.py shows the webcam tracker in the same place.
 
 from __future__ import annotations
 
-from pathlib import Path
+import argparse
 
 from readsync import (
     EventLog,
@@ -39,7 +51,7 @@ from readsync import (
     ReadingSession,
     SessionAborted,
     interest_areas_to_csv,
-    load_stimulus_set,
+    load_bundled_set,
     log_quality,
     log_to_csv,
     new_data_key,
@@ -47,16 +59,15 @@ from readsync import (
     quality_to_json,
 )
 
-STIMULI = Path(__file__).resolve().parent.parent / "stimuli" / "naturalistic_en.json"
 
-
-def main() -> None:
+def main(list_number: int = 0, seed: int | None = None) -> None:
+    """Run one session over presentation list ``list_number``, ordered by ``seed``."""
     # In a study, keep both keys in the institution's secrets store, apart from
     # the data. Here they are generated for the demonstration only.
     data_key = new_data_key()
     id_key = new_data_key()
     participant = pseudonymise("demo-participant", key=id_key)
-    items = load_stimulus_set(STIMULI).items
+    items = load_bundled_set("naturalistic_en").presentation_list(list_number, seed=seed)
 
     size = (1280, 720)
     layout = FixedWidthLayout(char_width=16, line_height=40, max_chars_per_line=70, x0=80, y0=320)
@@ -93,4 +104,17 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    # The raw formatter keeps the docstring's paragraphs and its indented
+    # commands, which the default formatter runs into one paragraph.
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument("--list", type=int, default=0,
+                        help="presentation list to show. Each list holds one member of each "
+                             "matched pair, and a participant's running number can be given "
+                             "directly")
+    parser.add_argument("--seed", type=int, default=None,
+                        help="seed that fixes the order of the passages. Without it, the order "
+                             "differs on each run. The log records the order")
+    args = parser.parse_args()
+    main(args.list, args.seed)

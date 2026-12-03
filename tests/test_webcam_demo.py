@@ -10,19 +10,21 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
+import json
 import math
 import platform
 import sys
 import time
 from dataclasses import asdict
 from datetime import datetime, timedelta, timezone, tzinfo
+from importlib.resources import files
 from pathlib import Path
 from types import ModuleType
 from typing import Any
 
 import pytest
 
-from readsync import EventLog, __version__, new_data_key
+from readsync import EventLog, __version__, load_bundled_set, load_stimulus_set, new_data_key
 from readsync.text import Passage
 from readsync.webcam import GazeSignals
 
@@ -365,14 +367,14 @@ class _Estimator:
 
 
 def _run_main(
-    demo: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    demo: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *options: str
 ) -> list[dict[str, Any]]:
-    """Run the demo's ``main`` over one passage and return the events in its log.
+    """Run the demo's ``main`` with ``options`` and return the events in its log.
 
     The events are read from the log itself, since the CSV export may leave out
     fields such as ``started_utc``. With one sample per target and no settling
     time, each calibration target takes one frame. Every key press is SPACE, so
-    the calibration is accepted and the passage is shown for one frame.
+    the calibration is accepted and each passage is shown for one frame.
     """
     logs: list[EventLog] = []
 
@@ -385,9 +387,10 @@ def _run_main(
     monkeypatch.chdir(tmp_path)
     model = tmp_path / "face_landmarker.task"
     model.write_bytes(b"stand-in")
-    monkeypatch.setattr(sys, "argv", ["webcam_live_demo.py", "--model", str(model), "--poses", "1"])
+    monkeypatch.setattr(
+        sys, "argv", ["webcam_live_demo.py", "--model", str(model), "--poses", "1", *options]
+    )
     monkeypatch.setattr(demo, "MediaPipeIrisEstimator", _Estimator)
-    monkeypatch.setattr(demo, "load_passages", lambda path: [Passage(id="p1", text=_TEXT)])
     monkeypatch.setattr(demo, "SETTLE_SECONDS", 0.0)
     monkeypatch.setattr(demo, "SAMPLES_PER_TARGET", 1)
     monkeypatch.setattr(demo.cv2, "VideoCapture", _Capture)
@@ -399,10 +402,22 @@ def _run_main(
     return log.events()
 
 
+def _one_passage(tmp_path: Path) -> tuple[str, str]:
+    """The options that give the demo one passage, ``p1``, whose text is ``_TEXT``."""
+    path = tmp_path / "one_passage.json"
+    path.write_text(json.dumps([{"id": "p1", "text": _TEXT}]), encoding="utf-8")
+    return "--stimuli", str(path)
+
+
+def _shown(events: list[dict[str, Any]]) -> list[str]:
+    """The ids of the passages shown, in order."""
+    return [e["passage"] for e in events if e["type"] == "passage_onset"]
+
+
 def test_each_calibration_records_the_cameras_resolution(
     demo: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    events = _run_main(demo, monkeypatch, tmp_path)
+    events = _run_main(demo, monkeypatch, tmp_path, *_one_passage(tmp_path))
     assert [e["type"] for e in events if e["type"] in ("calibration", "session_end")] == [
         "calibration",
         "session_end",
@@ -426,7 +441,7 @@ def test_the_session_start_records_the_software_and_materials(
             return moment.astimezone(timezone(timedelta(hours=9))).replace(tzinfo=None)
 
     monkeypatch.setattr(demo, "datetime", _Clock)
-    events = _run_main(demo, monkeypatch, tmp_path)
+    events = _run_main(demo, monkeypatch, tmp_path, *_one_passage(tmp_path))
     (start,) = [e for e in events if e["type"] == "session_start"]
     assert start["software"] == {
         "readsync": __version__,
@@ -438,6 +453,92 @@ def test_the_session_start_records_the_software_and_materials(
     assert start["passages_sha256"] == {
         "p1": hashlib.sha256(_TEXT.encode("utf-8")).hexdigest()
     }
+
+
+def test_the_demo_shows_a_list_of_the_frequency_set_in_the_order_of_the_seed(
+    demo: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    events = _run_main(demo, monkeypatch, tmp_path, "--list", "1", "--seed", "3")
+    chosen = load_bundled_set("controlled_freq_en").presentation_list(1, seed=3)
+    planned = [item.passage.id for item in chosen]
+    (start,) = [e for e in events if e["type"] == "session_start"]
+    assert start["planned"] == planned
+    assert _shown(events) == planned
+
+
+def test_the_demo_shows_another_bundled_set_by_name(
+    demo: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    events = _run_main(demo, monkeypatch, tmp_path, "--stimuli", "naturalistic_en", "--seed", "2")
+    chosen = load_bundled_set("naturalistic_en").presentation_list(0, seed=2)
+    assert _shown(events) == [item.passage.id for item in chosen]
+
+
+def test_the_demo_shows_one_list_of_a_paired_file_given_by_path(
+    demo: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    path = tmp_path / "paired.json"
+    path.write_bytes((files("readsync") / "stimulus_sets" / "controlled_freq_en.json").read_bytes())
+    events = _run_main(
+        demo, monkeypatch, tmp_path, "--stimuli", str(path), "--list", "1", "--seed", "3"
+    )
+    chosen = load_stimulus_set(path).presentation_list(1, seed=3)
+    assert _shown(events) == [item.passage.id for item in chosen]
+
+
+def test_the_demo_refuses_a_file_with_faulty_annotation_before_it_opens_a_log(
+    demo: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    path = tmp_path / "faulty.json"
+    item = {"id": "p1", "text": "the cat sat on the mat", "target": {"word_index": 9}}
+    path.write_text(json.dumps({"items": [item]}), encoding="utf-8")
+    with pytest.raises(ValueError, match="outside the passage"):
+        _run_main(demo, monkeypatch, tmp_path, "--stimuli", str(path))
+    assert not (tmp_path / "data").exists()
+
+
+def test_the_demo_names_the_bundled_sets_when_stimuli_is_neither_a_set_nor_a_file(
+    demo: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # A set's name with the .json suffix is the likeliest mistake.
+    with pytest.raises(SystemExit) as stop:
+        _run_main(demo, monkeypatch, tmp_path, "--stimuli", "controlled_freq_en.json")
+    assert stop.value.code == 2
+    assert (
+        "--stimuli 'controlled_freq_en.json' is neither a bundled set (controlled_freq_en, "
+        "controlled_length_en or naturalistic_en) nor a file"
+    ) in capsys.readouterr().err
+    assert not (tmp_path / "data").exists()
+
+
+def test_without_options_the_demo_shows_list_0_in_a_new_order_and_records_it(
+    demo: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    orders: list[list[str]] = []
+    for run in ("a", "b"):
+        (tmp_path / run).mkdir()
+        events = _run_main(demo, monkeypatch, tmp_path / run)
+        (start,) = [e for e in events if e["type"] == "session_start"]
+        # Without a seed, planned is the only record of the order shown.
+        assert start["planned"] == _shown(events)
+        orders.append(_shown(events))
+    # List 0 holds the members that the browser demo shows: p01h, p02l, p03h and so on.
+    chosen = load_bundled_set("controlled_freq_en").presentation_list(0)
+    assert set(orders[0]) == set(orders[1]) == {item.passage.id for item in chosen}
+    # Two shuffles of 15 passages agree once in 15! pairs of runs.
+    assert orders[0] != orders[1]
+
+
+def test_the_demos_help_shows_the_docstring_as_written(
+    demo: ModuleType, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(sys, "argv", ["webcam_live_demo.py", "--help"])
+    with pytest.raises(SystemExit):
+        demo.main()
+    assert demo.__doc__ in capsys.readouterr().out
 
 
 def _main_with_a_refused_model(

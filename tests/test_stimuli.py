@@ -1,26 +1,45 @@
-"""Tests for the stimulus loader, including the bundled annotated sets."""
+"""Tests for the stimulus loader, the bundled annotated sets and the examples' use of them."""
 
 from __future__ import annotations
 
 import importlib.util
 import json
 import re
+import runpy
+import shutil
 import string
+import sys
 import unicodedata
 import warnings
+import zipfile
 from collections import Counter
+from importlib.resources import files
 from pathlib import Path
 from types import ModuleType
+from typing import Any
 
 import pytest
 
-from readsync.stimuli import StimulusItem, StimulusSet, load_passages, load_stimulus_set
-from readsync.text import FixedWidthLayout, Passage, interest_areas
+import readsync
+from readsync.stimuli import (
+    BUNDLED_SETS,
+    StimulusItem,
+    StimulusSet,
+    load_bundled_set,
+    load_passages,
+    load_stimulus_set,
+)
+from readsync.text import FixedWidthLayout, InterestArea, Passage, interest_areas
+from readsync.trackers import GazeSample
 
-_STIMULI = Path(__file__).resolve().parent.parent / "stimuli"
-_CONTROLLED = _STIMULI / "controlled_freq_en.json"
-_LENGTH = _STIMULI / "controlled_length_en.json"
-_NATURAL = _STIMULI / "naturalistic_en.json"
+_ROOT = Path(__file__).resolve().parent.parent
+_STIMULI = _ROOT / "stimuli"
+# The sets as the installed package serves them, so that a run against a built
+# wheel checks the files the wheel ships.
+_SETS = files("readsync") / "stimulus_sets"
+_CONTROLLED = _SETS / "controlled_freq_en.json"
+_LENGTH = _SETS / "controlled_length_en.json"
+_NATURAL = _SETS / "naturalistic_en.json"
 
 
 def test_loads_list_form(tmp_path: Path) -> None:
@@ -138,8 +157,8 @@ def test_naturalistic_set_has_per_word_frequencies_and_questions() -> None:
         assert isinstance(item.answer, bool)
 
 
-def _build_script() -> ModuleType:
-    spec = importlib.util.spec_from_file_location("build_stimuli", _STIMULI / "build_stimuli.py")
+def _build_script(path: Path = _STIMULI / "build_stimuli.py") -> ModuleType:
+    spec = importlib.util.spec_from_file_location("build_stimuli", path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -150,7 +169,7 @@ def test_no_target_word_recurs_in_another_bundled_item() -> None:
     # A target read again elsewhere in a session would carry a repetition effect.
     # The check uses the build script's own definitions of a word and its forms.
     build = _build_script()
-    items = [i for path in (_CONTROLLED, _LENGTH, _NATURAL) for i in load_stimulus_set(path).items]
+    items = [i for name in BUNDLED_SETS for i in load_stimulus_set(_SETS / f"{name}.json").items]
 
     def group(item: StimulusItem) -> str:
         return str(item.properties.get("pair", item.passage.id))
@@ -218,6 +237,33 @@ def test_the_bundled_sets_hold_the_build_scripts_frames() -> None:
     ):
         texts = [(item.passage.id, item.passage.text) for item in load_stimulus_set(path).items]
         assert texts == [(f"{f['pair']}{s}", f[k]) for f in frames for s, k in keys]
+
+
+def test_the_build_writes_the_sets_into_the_package(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # A copy of the script runs in a tree of its own, so the test checks where the
+    # script writes relative to itself and cannot overwrite the repository's sets.
+    (tmp_path / "stimuli").mkdir()
+    sets = tmp_path / "src" / "readsync" / "stimulus_sets"
+    sets.mkdir(parents=True)
+    script = tmp_path / "stimuli" / "build_stimuli.py"
+    shutil.copy(_STIMULI / "build_stimuli.py", script)
+    # The script puts its tree's src folder first on the import path.
+    monkeypatch.setattr(sys, "path", [*sys.path])
+    build = _build_script(script)
+    # A build from an empty SUBTLEX-UK table needs neither wordfreq nor a real
+    # export. It drops every pair but still writes each file, which is all this
+    # test needs.
+    table = tmp_path / "subtlex.csv"
+    table.write_text("Spelling,Zipf\n", encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", ["build_stimuli.py", "--subtlex", str(table)])
+    build.main()
+    assert sorted(p.name for p in sets.iterdir()) == sorted(p.name for p in _SETS.iterdir())
+    assert f"to {sets}" in capsys.readouterr().out
+    assert not list((tmp_path / "stimuli").glob("*.json"))
+    # No copy is left where the build wrote before, so none can go stale there.
+    assert not list(_STIMULI.glob("*.json"))
 
 
 def test_the_readme_gives_the_means_the_length_build_recorded() -> None:
@@ -538,10 +584,193 @@ def test_id_with_whitespace_raises(tmp_path: Path) -> None:
 
 
 def test_the_browser_demo_uses_the_bundled_frequency_set() -> None:
-    root = Path(__file__).resolve().parent.parent
-    bundled = root / "stimuli" / "controlled_freq_en.json"
-    demo = root / "web-demo" / "public" / "stimuli" / "controlled_freq_en.json"
-    assert demo.read_bytes() == bundled.read_bytes()
+    demo = _ROOT / "web-demo" / "public" / "stimuli" / "controlled_freq_en.json"
+    assert demo.read_bytes() == _CONTROLLED.read_bytes()
+
+
+def test_bundled_sets_names_every_set_in_the_package() -> None:
+    found = sorted(path.name for path in _SETS.iterdir())
+    assert found == sorted(f"{name}.json" for name in BUNDLED_SETS)
+
+
+@pytest.mark.parametrize("name", BUNDLED_SETS)
+def test_each_bundled_set_loads_by_name(name: str) -> None:
+    assert load_bundled_set(name) == load_stimulus_set(_SETS / f"{name}.json")
+
+
+def test_an_unknown_set_name_is_refused_with_the_names_of_the_bundled_sets() -> None:
+    # A file name is the likeliest mistake.
+    message = (
+        "unknown stimulus set 'controlled_freq_en.json': the bundled sets are "
+        "controlled_freq_en, controlled_length_en and naturalistic_en"
+    )
+    with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
+        load_bundled_set("controlled_freq_en.json")
+
+
+# Only the names in BUNDLED_SETS are accepted, so a name that differs in case,
+# or that leads to another file, is refused on every file system.
+@pytest.mark.parametrize(
+    "name",
+    [
+        "NATURALISTIC_EN",
+        "Naturalistic_en",
+        "../stimulus_sets/naturalistic_en",
+        "./naturalistic_en",
+        "naturalistic_en_v2",
+    ],
+)
+def test_a_name_outside_bundled_sets_is_refused(name: str) -> None:
+    with pytest.raises(ValueError, match=f"^unknown stimulus set {re.escape(repr(name))}: "):
+        load_bundled_set(name)
+
+
+def test_the_path_of_a_file_outside_the_package_is_refused(tmp_path: Path) -> None:
+    (tmp_path / "mine.json").write_text('[{"id": "x1", "text": "mine"}]', encoding="utf-8")
+    with pytest.raises(ValueError, match="^unknown stimulus set "):
+        load_bundled_set(str(tmp_path / "mine"))
+
+
+def test_a_bundled_set_loads_from_a_package_in_a_zip_archive(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # No file on disk holds the set, so load_stimulus_set cannot open it directly.
+    archive = tmp_path / "readsync.zip"
+    with zipfile.ZipFile(archive, "w") as bundle:
+        bundle.writestr("readsync/stimulus_sets/naturalistic_en.json", _NATURAL.read_bytes())
+    monkeypatch.setattr("readsync.stimuli.files", lambda package: zipfile.Path(archive) / package)
+    assert load_bundled_set("naturalistic_en") == load_stimulus_set(_NATURAL)
+
+
+def test_the_package_exports_the_bundled_set_loader() -> None:
+    assert readsync.load_bundled_set is load_bundled_set
+    assert readsync.BUNDLED_SETS is BUNDLED_SETS
+    assert {"load_bundled_set", "BUNDLED_SETS"} <= set(readsync.__all__)
+
+
+def _run_example(
+    script: str,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    *options: str,
+    tracker: readsync.NullTracker | None = None,
+    seconds_per_passage: float = 0.1,
+) -> list[dict[str, Any]]:
+    """Run an example as a script with ``options`` and return its session's events.
+
+    A headless presenter, which shows each passage for ``seconds_per_passage``,
+    takes the place of PsychoPy. ``tracker``, or else the synthetic tracker,
+    takes the place of the webcam. The example's log is kept, so that its
+    events can be read.
+    """
+    logs: list[readsync.EventLog] = []
+
+    class _Log(readsync.EventLog):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            super().__init__(*args, **kwargs)
+            logs.append(self)
+
+    def presenter(**kwargs: Any) -> readsync.HeadlessPresenter:
+        return readsync.HeadlessPresenter(seconds_per_passage=seconds_per_passage)
+
+    webcam = tracker if tracker is not None else readsync.NullTracker()
+    monkeypatch.setattr(readsync, "EventLog", _Log)
+    monkeypatch.setattr(readsync, "PsychoPyPresenter", presenter)
+    monkeypatch.setattr(readsync, "WebcamTracker", lambda **kwargs: webcam)
+    monkeypatch.setattr(sys, "argv", [script, *options])
+    monkeypatch.chdir(tmp_path)
+    runpy.run_path(str(_ROOT / "examples" / script), run_name="__main__")
+    (log,) = logs
+    return log.events()
+
+
+@pytest.mark.parametrize(
+    ("script", "name"),
+    [("run_session.py", "naturalistic_en"), ("webcam_session.py", "controlled_freq_en")],
+)
+def test_the_examples_show_a_list_of_a_bundled_set_in_the_order_of_the_seed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, script: str, name: str
+) -> None:
+    events = _run_example(script, monkeypatch, tmp_path, "--list", "1", "--seed", "3")
+    (start,) = [e for e in events if e["type"] == "session_start"]
+    chosen = load_bundled_set(name).presentation_list(1, seed=3)
+    assert start["planned"] == [item.passage.id for item in chosen]
+
+
+@pytest.mark.parametrize("script", ["run_session.py", "webcam_session.py"])
+def test_the_examples_help_shows_the_docstring_as_written(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], script: str
+) -> None:
+    path = _ROOT / "examples" / script
+    doc = runpy.run_path(str(path), run_name="example")["__doc__"]
+    monkeypatch.setattr(sys, "argv", [script, "--help"])
+    with pytest.raises(SystemExit):
+        runpy.run_path(str(path), run_name="__main__")
+    assert doc in capsys.readouterr().out
+
+
+def test_without_options_webcam_session_shows_list_0_in_a_new_order(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    orders: list[list[str]] = []
+    for run in ("a", "b"):
+        (tmp_path / run).mkdir()
+        events = _run_example("webcam_session.py", monkeypatch, tmp_path / run)
+        (start,) = [e for e in events if e["type"] == "session_start"]
+        orders.append(start["planned"])
+    chosen = load_bundled_set("controlled_freq_en").presentation_list(0)
+    assert set(orders[0]) == set(orders[1]) == {item.passage.id for item in chosen}
+    # Two shuffles of 15 passages agree once in 15! pairs of runs.
+    assert orders[0] != orders[1]
+
+
+def test_without_options_run_session_leaves_the_order_unseeded(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # Six passages have 720 orders, too few to compare two runs, so the list and
+    # the seed that the example asks for are checked instead.
+    calls: list[tuple[int, int | None]] = []
+    original = StimulusSet.presentation_list
+
+    def spy(self: StimulusSet, list_number: int, *, seed: int | None = None) -> list[StimulusItem]:
+        calls.append((list_number, seed))
+        return original(self, list_number, seed=seed)
+
+    monkeypatch.setattr(StimulusSet, "presentation_list", spy)
+    _run_example("run_session.py", monkeypatch, tmp_path)
+    assert calls == [(0, None)]
+
+
+class _Reader(readsync.NullTracker):
+    """Looks at the centre of each word of the passage in turn, for three frames each.
+
+    The session gives it each passage's word boxes through ``begin_trial``,
+    which ``WebcamTracker`` does not have.
+    """
+
+    def begin_trial(self, passage_id: str, areas: list[InterestArea]) -> None:
+        self._areas, self._polls = areas, 0
+
+    def poll(self, t: float) -> GazeSample | None:
+        if not self._recording:
+            return None
+        area = self._areas[(self._polls // 3) % len(self._areas)]
+        self._polls += 1
+        return GazeSample(t=t, x=(area.x1 + area.x2) / 2, y=(area.y1 + area.y2) / 2, valid=True)
+
+
+def test_the_webcam_example_logs_region_events_for_its_target_words(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # The example runs stimulus items, which carry the target regions. Plain
+    # passages, which 0.1.0 ran, carry none.
+    events = _run_example(
+        "webcam_session.py", monkeypatch, tmp_path, tracker=_Reader(), seconds_per_passage=1.0
+    )
+    (start,) = [e for e in events if e["type"] == "session_start"]
+    entered = [e for e in events if e["type"] == "region_enter"]
+    assert {e["region"] for e in entered} == {"target"}
+    assert {e["passage"] for e in entered} == set(start["planned"])
 
 
 @pytest.mark.parametrize(
@@ -829,11 +1058,11 @@ def test_a_field_close_only_to_a_field_present_loads_with_a_warning(tmp_path: Pa
     ]
 
 
-@pytest.mark.parametrize("path", [_CONTROLLED, _LENGTH, _NATURAL])
-def test_the_bundled_sets_load_without_warnings(path: Path) -> None:
+@pytest.mark.parametrize("name", BUNDLED_SETS)
+def test_the_bundled_sets_load_without_warnings(name: str) -> None:
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        load_stimulus_set(path)
+        load_bundled_set(name)
 
 
 def test_every_documented_field_loads_without_a_warning(tmp_path: Path) -> None:
