@@ -46,12 +46,15 @@ pytest.importorskip("pymovements", minversion="0.28")
 _RECIPE = Path(__file__).resolve().parent.parent / "examples" / "analyse_pymovements.py"
 
 LAYOUT = FixedWidthLayout(char_width=16, line_height=40, max_chars_per_line=40, x0=200, y0=480)
-# Ids that read as numbers, which the recipe must keep as text.
+# Ids that read as numbers, which the recipe must keep as text. RAIN's id sorts before DOCTOR's,
+# so in the recipe's sorted table the last word of RAIN's single line comes just before DOCTOR's
+# first word, which lies on a line with the same number. spaces="split" must not join their
+# boxes.
 DOCTOR = Passage(
     id="01",
     text="The doctor examined the patient carefully before the nurse arrived with the new chart.",
 )
-RAIN = Passage(id="02", text="Rain fell on the quiet town all night.")
+RAIN = Passage(id="00", text="Rain fell on the quiet town all night.")
 ITEMS = [
     StimulusItem(
         passage=DOCTOR,
@@ -107,6 +110,8 @@ PLANS: dict[int, list[tuple[int | None, float, int]]] = {
         (3, 1.5, 167),  # a word first fixated after a word to its right
         (5, 1.5, 226),
         (7, 3.5, 263),
+        (1, 4.4375, 189),  # 1 pixel left of the middle of the space after "fell"
+        (5, 4.5, 203),  # the middle of the space after "town"
     ],
     # The session stops after these fixations.
     3: [(0, 2.5, 214), (1, 1.5, 239), (2, 4.5, 228)],
@@ -521,7 +526,7 @@ def test_each_trial_is_labelled_with_its_passage_and_result(
     rows = measures("monocular")
     trials = sorted({(row["trial"], row["passage"], row["trial_result"]) for row in rows.values()})
     # A passage read twice is two trials, and the stopped trial's result is -1.
-    assert trials == [(1, "01", 0), (2, "02", 0), (3, "01", -1)]
+    assert trials == [(1, "01", 0), (2, "00", 0), (3, "01", -1)]
     assert list(rows[1, 0])[:5] == ["trial", "passage", "trial_result", "word_index", "word"]
     assert (rows[1, 13]["word"], rows[2, 0]["word"]) == ("chart.", "Rain")
 
@@ -568,6 +573,9 @@ def test_split_spaces_give_a_fixation_on_a_space_to_the_nearer_word(
     # The first and last words of a line keep their outer edges, so a fixation just beyond
     # either end of a line still counts for no word.
     assert (rows[1, 4]["TFC"], rows[1, 11]["TFC"]) == (2, 1)
+    # Consecutive boxes meet in the middle of the space, and the middle belongs to the right-hand
+    # word: a fixation 1 pixel left of it counts for "fell", and one on it for "all".
+    assert (rows[2, 1]["TFC"], rows[2, 6]["TFC"]) == (2, 1)
 
 
 def test_each_eye_of_a_binocular_recording_has_its_own_measures(
@@ -584,10 +592,10 @@ def test_fixations_outside_every_trial_are_left_out(
     recipe: ModuleType, files: dict[str, Path], measures: Callable[..., Rows], tmp_path: Path
 ) -> None:
     lines = files["monocular"].read_text(encoding="utf-8").splitlines(keepends=True)
-    opening = next(i for i, line in enumerate(lines) if line.endswith(" TRIALID 02\n"))
+    opening = next(i for i, line in enumerate(lines) if line.endswith(" TRIALID 00\n"))
     third = [line for line in lines[opening:] if line.startswith("SFIX")][2]
     # The second trial now opens with its third fixation, so the first two lie between trials.
-    lines[opening] = f"MSG\t{third.split()[-1]} TRIALID 02\n"
+    lines[opening] = f"MSG\t{third.split()[-1]} TRIALID 00\n"
     late = tmp_path / "late.asc"
     late.write_text("".join(lines), encoding="utf-8")
     table = recipe.reading_measures(late, files["csv"])
@@ -654,7 +662,7 @@ def _second_box_wider(rows: list[dict[str, str]]) -> None:
 
 
 def _without_rain(rows: list[dict[str, str]]) -> None:
-    rows[:] = [row for row in rows if row["passage"] != "02"]
+    rows[:] = [row for row in rows if row["passage"] != "00"]
 
 
 def _without_lines(rows: list[dict[str, str]]) -> None:
@@ -665,7 +673,7 @@ def _without_lines(rows: list[dict[str, str]]) -> None:
 @pytest.mark.parametrize(
     ("edit", "error"),
     [
-        (_without_rain, "holds no words of passage(s) 02"),
+        (_without_rain, "holds no words of passage(s) 00"),
         (_second_box_wider, "gives word 13 of passage 01 two different boxes"),
         (_without_lines, "lacks the column(s) line of readsync's interest-area CSV"),
     ],
