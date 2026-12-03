@@ -851,6 +851,18 @@ def test_command_line_writes_the_measures(
     )
 
 
+@pytest.mark.parametrize(("option", "count"), [([], "1"), (["--spaces", "split"], "2")])
+def test_command_line_counts_a_fixation_on_a_space_only_with_spaces_split(
+    recipe: ModuleType, files: dict[str, Path], tmp_path: Path, option: list[str], count: str
+) -> None:
+    out = tmp_path / "measures.csv"
+    recipe.main([str(files["monocular"]), str(files["csv"]), str(out), *option])
+    with out.open(newline="", encoding="utf-8") as handle:
+        rows = {(row["trial"], row["word_index"]): row for row in csv.DictReader(handle)}
+    # "examined" is fixated once on its letters and once on the space after it.
+    assert rows["1", "2"]["TFC"] == count
+
+
 def test_command_line_reports_a_refusal_as_a_usage_error(
     recipe: ModuleType,
     files: dict[str, Path],
