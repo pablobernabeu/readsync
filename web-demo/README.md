@@ -29,7 +29,7 @@ Webcam gaze is much coarser and noisier than infrared eye-tracking, and the demo
 ```bash
 cd web-demo
 node scripts/fetch-assets.mjs        # vendor the MediaPipe runtime, model and licence (once)
-npm test                             # gaze-maths checks, including the fixture from the Python code
+npm test                             # Node tests, including the fixture from the Python code
 firebase emulators:start --only hosting   # or: firebase serve --only hosting
 ```
 
@@ -55,6 +55,7 @@ web-demo/
     index.html, styles.css, favicon.svg
     js/linalg.js      linear algebra (port of readsync.webcam._linalg)
     js/gaze.js        gaze features and model (port of readsync.webcam.tracker and gaze)
+    js/record.js      what the reading stage records and shows for each frame
     js/stimuli.js     demo stimulus selection (one member per pair)
     js/app.js         camera, calibration and reading
     stimuli/          copy of the controlled frequency set
@@ -63,6 +64,7 @@ web-demo/
   scripts/fetch-assets.mjs       vendors the runtime, model and licence, verifying each hash
   scripts/check-assets.mjs       predeploy check of the vendored assets
   test/gaze.test.mjs             Node tests of the gaze maths
+  test/record.test.mjs           Node tests of what the reading stage records
   test/make_parity_fixture.py    writes the parity fixture from the Python code
   test/fixtures/parity.json      the parity fixture
   firebase.json, .firebaserc, package.json

@@ -11,17 +11,13 @@ import {
   medianSignal,
   signalsFromResult,
 } from "/js/gaze.js";
+import { ReadingRecorder, clamp01, usable } from "/js/record.js";
 import { selectDemoItems } from "/js/stimuli.js";
 
 const CALIB_AXIS = [0.12, 0.5, 0.88]; // a 3x3 grid per pose
 const POSES = 2; // calibrate at two head positions so head pose is learned
 const SAMPLES_PER_TARGET = 18;
 const SETTLE_MS = 700;
-const BLINK_OPENNESS = 0.15;
-const FX_RANGE = [-0.6, 1.6];
-const FY_RANGE = [-1.6, 1.6];
-const EMA_ALPHA = 0.35;
-const DRIFT_LIMIT_DEG = 12;
 const MAX_CV_ERROR = 0.06; // flag a calibration whose cross-validated error exceeds 6% of the screen
 const RIDGE = 1e-3;
 const FACE_LOST_FRAMES = 45; // consecutive detections without a usable signal before a hint
@@ -118,16 +114,6 @@ function startDetection() {
   };
   requestAnimationFrame(watchdog);
 }
-
-function usable(signal) {
-  if (!signal || signal.openness < BLINK_OPENNESS) return false;
-  return (
-    signal.fx >= FX_RANGE[0] && signal.fx <= FX_RANGE[1] &&
-    signal.fy >= FY_RANGE[0] && signal.fy <= FY_RANGE[1]
-  );
-}
-
-const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
 
 // Resolve when a button is clicked or its shortcut key is pressed, whichever
 // comes first. Clicking is the main way to respond, and the keys are an optional
@@ -369,13 +355,13 @@ async function runReading(passages, model, startIndex, viewport) {
   });
   showScreen("reading");
   $("reading-controls").hidden = false;
-  let smoothed = null;
+  const recorder = new ReadingRecorder(model);
   let idx = startIndex;
   try {
     for (; idx < passages.length; idx++) {
       const passage = passages[idx];
       const words = renderPassage(passage.text);
-      let currentWord = -1;
+      recorder.startSentence(passage.id, (x, y) => wordAt(words, x, y));
       control = null;
       events.push({ type: "passage_onset", t: now(), passage: passage.id });
       events.push({
@@ -390,42 +376,15 @@ async function runReading(passages, model, startIndex, viewport) {
       while (!control) {
         const signal = await nextFrame();
         clearOverlay();
-        let highlighted = -1;
-        let note = "";
-        const t = now();
-        const resized = resizedFrom(viewport);
-        if (!usable(signal)) {
-          note = signal ? "blink" : "searching for your eyes";
-          if (smoothed) drawDot(smoothed[0], smoothed[1], false);
-        } else {
-          const [nx, ny] = model.map(signal);
-          if (Number.isFinite(nx) && Number.isFinite(ny)) {
-            smoothed = smoothed
-              ? [EMA_ALPHA * nx + (1 - EMA_ALPHA) * smoothed[0], EMA_ALPHA * ny + (1 - EMA_ALPHA) * smoothed[1]]
-              : [nx, ny];
-            const drift = model.poseDriftDegrees(signal);
-            const valid = drift <= DRIFT_LIMIT_DEG && !resized;
-            const gx = clamp01(smoothed[0]) * window.innerWidth;
-            const gy = clamp01(smoothed[1]) * window.innerHeight;
-            events.push({ type: "gaze", t, x: Math.round(gx), y: Math.round(gy), valid });
-            if (valid) {
-              highlighted = wordAt(words, gx, gy);
-              if (highlighted >= 0 && highlighted !== currentWord) {
-                events.push({ type: "word_enter", t, passage: passage.id, word: highlighted });
-                currentWord = highlighted;
-              }
-            } else if (resized) {
-              note = "the window was moved or resized since calibration; recalibrate";
-            } else {
-              note = "you have moved; recalibrate";
-            }
-            drawDot(smoothed[0], smoothed[1], valid);
-          } else {
-            note = "tracking lost";
-          }
-        }
-        words.forEach((w, i) => w.classList.toggle("hit", i === highlighted));
-        $("reading-note").textContent = note;
+        const shown = recorder.frame(signal, now(), {
+          width: window.innerWidth,
+          height: window.innerHeight,
+          resized: resizedFrom(viewport),
+        });
+        events.push(...shown.events);
+        if (shown.dot) drawDot(shown.dot[0], shown.dot[1], shown.valid);
+        words.forEach((w, i) => w.classList.toggle("hit", i === shown.highlighted));
+        $("reading-note").textContent = shown.note;
       }
       events.push({ type: "passage_offset", t: now(), passage: passage.id });
       if (control === "recalibrate") return { status: "recalibrate", index: idx };
