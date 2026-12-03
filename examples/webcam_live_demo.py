@@ -445,8 +445,13 @@ def main() -> None:
 
     if args.stimuli in BUNDLED_SETS:
         stimuli = load_bundled_set(args.stimuli)
-    else:
+    elif Path(args.stimuli).is_file():
         stimuli = load_stimulus_set(args.stimuli)
+    else:
+        parser.error(
+            f"--stimuli {args.stimuli!r} is neither a bundled set "
+            f"({', '.join(BUNDLED_SETS[:-1])} or {BUNDLED_SETS[-1]}) nor a file"
+        )
     passages = [item.passage for item in stimuli.presentation_list(args.list, seed=args.seed)]
     provenance = _provenance(passages)
     # In a study, keep both keys apart from the data. Here they are generated for

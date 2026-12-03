@@ -497,6 +497,23 @@ def test_the_demo_refuses_a_file_with_faulty_annotation_before_it_opens_a_log(
     assert not (tmp_path / "data").exists()
 
 
+def test_the_demo_names_the_bundled_sets_when_stimuli_is_neither_a_set_nor_a_file(
+    demo: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # A set's name with the .json suffix is the likeliest mistake.
+    with pytest.raises(SystemExit) as stop:
+        _run_main(demo, monkeypatch, tmp_path, "--stimuli", "controlled_freq_en.json")
+    assert stop.value.code == 2
+    assert (
+        "--stimuli 'controlled_freq_en.json' is neither a bundled set (controlled_freq_en, "
+        "controlled_length_en or naturalistic_en) nor a file"
+    ) in capsys.readouterr().err
+    assert not (tmp_path / "data").exists()
+
+
 def test_without_options_the_demo_shows_list_0_in_a_new_order_and_records_it(
     demo: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
