@@ -723,7 +723,7 @@ def test_recipe_refuses_an_eye_or_spaces_that_it_cannot_use(
     [
         ("TRIAL_RESULT 0", "is not closed by a TRIAL_RESULT before the next TRIALID"),
         ("TRIALID 01", "closes no trial"),
-        ("TRIAL_RESULT -1", "has no TRIAL_RESULT, so the recording stops inside it"),
+        ("TRIALID 01|TRIAL_RESULT", "was cut off inside it, before any trial was complete"),
         ("TRIALID|TRIAL_RESULT", "holds no TRIALID message, so it has no trials"),
         ("passage_onset", "only through EyeLinkMarkerSink"),
         ("^[SE]FIX", "holds no fixation made while a passage was shown"),
@@ -733,7 +733,7 @@ def test_recipe_refuses_an_eye_or_spaces_that_it_cannot_use(
     ids=[
         "trial not closed",
         "result without a trial",
-        "recording stops inside a trial",
+        "no complete trial",
         "no trials",
         "no passage markers",
         "no fixations",
@@ -748,6 +748,20 @@ def test_recipe_refuses_a_recording_that_it_cannot_measure(
     edited.write_text("".join(line for line in lines if not re.search(dropped, line)), "utf-8")
     with pytest.raises(ValueError, match=re.escape(error)):
         recipe.reading_measures(edited, files["csv"])
+
+
+def test_a_recording_cut_off_inside_its_last_trial_keeps_the_trials_before_it(
+    recipe: ModuleType, files: dict[str, Path], measures: Callable[..., Rows], tmp_path: Path
+) -> None:
+    lines = files["monocular"].read_text(encoding="utf-8").splitlines(keepends=True)
+    # A crash during the last trial leaves no trial variables or TRIAL_RESULT after its END.
+    end = max(i for i, line in enumerate(lines) if line.startswith("END"))
+    cut = tmp_path / "cut.asc"
+    cut.write_text("".join(lines[: end + 1]), encoding="utf-8")
+    with pytest.warns(UserWarning, match="was cut off inside it, and that trial is left out"):
+        table = recipe.reading_measures(cut, files["csv"])
+    rows = {(row["trial"], row["word_index"]): row for row in table.iter_rows(named=True)}
+    assert rows == {key: row for key, row in measures("monocular").items() if key[0] != 3}
 
 
 def test_recipe_refuses_an_eye_that_a_trial_did_not_record(

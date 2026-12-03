@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import re
+import warnings
 from pathlib import Path
 
 import polars as pl
@@ -126,6 +127,12 @@ def reading_measures(
         fixations without samples of ``eye`` to place them (as in a file that
         edf2asc converted without samples), a CSV that lacks readsync's
         columns or a passage, or one that gives a word two different boxes.
+
+    Warns
+    -----
+    UserWarning
+        For a recording that was cut off inside its last trial, which then
+        has no ``TRIAL_RESULT``. That trial is left out.
     """
     if eye is not None and eye not in EYES:
         raise ValueError(f"eye must be 'left', 'right' or None, got {eye!r}")
@@ -258,10 +265,16 @@ def _trials(messages: pl.DataFrame) -> pl.DataFrame:
         else:
             raise ValueError(f"cannot read the trial message {content!r} at {time:.0f} ms")
     if opened is not None:
-        raise ValueError(
+        # readsync closes every trial it opens, even when the session stops
+        # early, so only a crash or a lost link leaves a trial open. The trials
+        # before it are complete, but its own end is unknown.
+        cut = (
             f"the trial of passage {opened[0]} that opened at {opened[1]:.0f} ms has no "
-            "TRIAL_RESULT, so the recording stops inside it"
+            "TRIAL_RESULT, so the recording was cut off inside it"
         )
+        if not rows:
+            raise ValueError(f"{cut}, before any trial was complete")
+        warnings.warn(f"{cut}, and that trial is left out", stacklevel=3)
     if not rows:
         raise ValueError("the recording holds no TRIALID message, so it has no trials")
     if all(row["shown"] is None for row in rows):
