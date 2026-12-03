@@ -322,6 +322,7 @@ class EyeLinkTracker:
         self.last_calibration_message: str | None = None
         self.last_drift_status: int | None = None
         self.repeat_drift_check = False
+        self.host_version: str | None = None
 
     def connect(self) -> None:
         """Connect to the Host PC, open the data file and configure the tracker.
@@ -378,6 +379,15 @@ class EyeLinkTracker:
         if error:
             raise RuntimeError(f"the EyeLink could not open {self.edf_name} (error {error})")
         self._data_file_open = True
+        # Imported here, because the package may not have defined its version
+        # yet when it imports this module.
+        from . import __version__
+
+        # Data Viewer's Inspector shows a preamble line that starts with
+        # RECORDED BY, so the data file names the software that wrote it.
+        self._command(f"add_file_preamble_text 'RECORDED BY readsync {__version__}'")
+        # pylink's dummy mode has no Host PC to ask.
+        self.host_version = None if self.dummy else str(self._link.getTrackerVersionString())
         width, height = self.screen_size
         coords = f"0 0 {width - 1} {height - 1}"
         self._command(f"sample_rate {self.sample_rate}")
@@ -542,16 +552,34 @@ class EyeLinkTracker:
             self.send_message(message)
 
     def describe(self) -> dict[str, object]:
-        """The settings the session records with its start."""
+        """The settings the session records with its start.
+
+        The sample rate, the calibration and the data and event lists are the
+        settings sent to the tracker. ``file_sample_data`` is ``None`` when
+        pylink's own sample fields were kept. ``host_version`` is the version
+        string that the Host PC reported on connecting, and ``None`` in dummy
+        mode. ``pylink`` is the version of pylink in use, or ``None`` when
+        pylink gives none. ``local_edf`` is the path the data file is fetched
+        to, relative to the working directory unless ``receive_to`` gave an
+        absolute path.
+        """
+        pylink_version = getattr(self._pylink, "__version__", None)
         return {
             "backend": "eyelink",
+            "manufacturer": "SR Research",
+            "dummy": self.dummy,
+            "host_version": self.host_version,
+            "pylink": pylink_version if isinstance(pylink_version, str) else None,
             "screen_size": list(self.screen_size),
             "sample_rate": self.sample_rate,
             "calibration": self.calibration,
             "eye": self.eye,
             "edf": self.edf_name,
-            "dummy": self.dummy,
+            "local_edf": str(self._local_edf()),
             "file_sample_data": self.file_sample_data,
+            "link_sample_data": _LINK_SAMPLE_DATA,
+            "file_event_filter": _FILE_EVENT_FILTER,
+            "parse_type": _PARSE_TYPE,
         }
 
     def end_trial(self, variables: Mapping[str, object] | None = None) -> None:

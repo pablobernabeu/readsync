@@ -100,6 +100,7 @@ class _Link(_FakeLink):
         self.drift_statuses: list[int] = []
         self.calibration_message = ""
         self.transfer_error: Exception | None = None
+        self.version_reads = 0
 
     def setOfflineMode(self) -> None:
         self.calls.append("setOfflineMode")
@@ -124,6 +125,10 @@ class _Link(_FakeLink):
     def sendCommand(self, command: str) -> int:
         self.commands.append(command)
         return self.command_results.get(command, 0)
+
+    def getTrackerVersionString(self) -> str:
+        self.version_reads += 1
+        return "EYELINK CL 5.50"
 
     def startRecording(self, samples: int, events: int, link_samples: int, link_events: int) -> int:
         self.calls.append("startRecording")
@@ -155,6 +160,7 @@ class _Pylink:
 
     MISSING_DATA = -32768
     ESC_KEY = 27
+    __version__ = "2.2.596.0"
 
     def __init__(self, link: _Link) -> None:
         self.link = link
@@ -266,6 +272,52 @@ def test_connect_sends_the_sample_fields_a_study_asks_for(
 def test_eyelink_refuses_sample_fields_it_cannot_send(fields: str, problem: str) -> None:
     with pytest.raises(ValueError, match=problem):
         EyeLinkTracker(file_sample_data=fields)
+
+
+def test_connect_names_the_software_in_the_data_file_and_reads_the_host_version(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import readsync
+
+    link = _Link()
+    tracker = EyeLinkTracker(edf_name="s01", receive_to=str(tmp_path / "s01.edf"))
+    _connect(monkeypatch, tracker, link)
+    # The preamble is added to the header of the data file that is open.
+    assert link.calls[:2] == ["setOfflineMode", "openDataFile s01.edf"]
+    preamble = f"add_file_preamble_text 'RECORDED BY readsync {readsync.__version__}'"
+    assert link.commands[0] == preamble
+    assert link.version_reads == 1
+    assert tracker.describe() == {
+        "backend": "eyelink",
+        "manufacturer": "SR Research",
+        "dummy": False,
+        "host_version": "EYELINK CL 5.50",
+        "pylink": "2.2.596.0",
+        "screen_size": [1920, 1080],
+        "sample_rate": 1000,
+        "calibration": "HV9",
+        "eye": None,
+        "edf": "s01.edf",
+        "local_edf": str(tmp_path / "s01.edf"),
+        "file_sample_data": None,
+        "link_sample_data": "LEFT,RIGHT,GAZE,STATUS",
+        "file_event_filter": "LEFT,RIGHT,FIXATION,SACCADE,BLINK,MESSAGE,BUTTON,INPUT",
+        "parse_type": "GAZE",
+    }
+    tracker.describe()
+    assert link.version_reads == 1  # read once, while configuring
+
+
+def test_describe_records_no_host_version_in_dummy_mode(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    link = _Link()
+    tracker = EyeLinkTracker(dummy=True, receive_to=str(tmp_path / "s.edf"))
+    pylink = _connect(monkeypatch, tracker, link)
+    assert link.version_reads == 0
+    assert tracker.describe()["host_version"] is None
+    pylink.__version__ = None  # type: ignore[assignment]
+    assert tracker.describe()["pylink"] is None
 
 
 def test_connect_raises_when_the_tracker_refuses_a_setting(
@@ -414,6 +466,8 @@ def test_eyelink_trial_messages_without_interest_area_files(tmp_path: Path) -> N
 
 @pytest.mark.skipif(not _HAS_PYLINK, reason="needs SR Research's pylink (sr-research-pylink)")
 def test_a_whole_session_runs_in_pylink_dummy_mode(tmp_path: Path) -> None:
+    import pylink
+
     from readsync import EventLog, HeadlessPresenter, ReadingSession, new_data_key
     from readsync.text import Passage
     from readsync.trackers import EyeLinkTracker
@@ -429,6 +483,8 @@ def test_a_whole_session_runs_in_pylink_dummy_mode(tmp_path: Path) -> None:
     assert events[-1]["type"] == "session_end" and events[-1]["status"] == "completed"
     start = next(e for e in events if e["type"] == "session_start")
     assert start["tracker"]["dummy"] is True
+    assert start["tracker"]["host_version"] is None
+    assert start["tracker"]["pylink"] == pylink.__version__
     calibration = next(e for e in events if e["type"] == "calibration")
     assert calibration["detail"] == "not calibrated: pylink dummy mode"
     # The skipped checks report no error and no status.
