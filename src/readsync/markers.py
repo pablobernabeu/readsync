@@ -9,8 +9,9 @@ to several sinks at once or, in development, to an in-memory list.
 
 Co-registration toolboxes such as EYE-EEG align the eye-tracking and EEG
 records on integer trigger codes that both records hold. A marker can carry
-such a code, from 1 to 255, and the session gives one to each passage onset
-and offset, prompt and response (see :data:`DEFAULT_TRIGGER_CODES`).
+such a code, from 1 to 255, and by default the session gives one to each
+passage onset and offset, prompt and response (see
+:data:`DEFAULT_TRIGGER_CODES`).
 ``EyeLinkMarkerSink`` follows the marker's message with a ``TRIGGER <code>``
 message, ``LSLCodeSink`` sends the code on a stream of integers and
 ``TTLMarkerSink`` sends it as a pulse on a parallel port.
@@ -61,10 +62,11 @@ _IDENTIFIERS = ("passage", "word", "region", "question")
 # messages, so the marker's own message is sent separately.
 TRIGGER_KEYWORD = "TRIGGER"
 
-# The marker labels that can carry a trigger code. Word and region markers have
-# none. They mark the first polled sample on a word, which may fall during a
-# saccade, and analyses locked to fixations take the fixations from the
-# tracker's data file. A pulse at every word would also hold up the display loop.
+# The marker labels to which a table of trigger codes can give a code. Word and
+# region markers get none. They mark the first polled sample on a word, which may
+# fall during a saccade, and analyses locked to fixations take the fixations from
+# the tracker's data file. A pulse at every word would also hold up the display
+# loop.
 CODED_LABELS = ("passage_onset", "passage_offset", "prompt", "response")
 
 # Read-only, so that no script can change the defaults of every later session.
@@ -173,9 +175,10 @@ class MarkerSink(Protocol):
     event was detected. ``prompt`` and ``response`` markers are sent just after
     the presenter returns from showing the prompt or taking the answer. The
     session waits for ``send`` to return, so it should return quickly, and an
-    exception from it stops the session. :meth:`Marker.message` gives the
-    one-line form that ``EyeLinkMarkerSink`` and ``LSLMarkerSink`` send, and
-    ``Marker.code`` holds the event's trigger code, if it has one.
+    exception from it stops the session. ``TTLMarkerSink`` returns only once
+    its pulse has ended. :meth:`Marker.message` gives the one-line form that
+    ``EyeLinkMarkerSink`` and ``LSLMarkerSink`` send, and ``Marker.code`` holds
+    the event's trigger code, if it has one.
     """
 
     def send(self, marker: Marker) -> None: ...
@@ -315,13 +318,14 @@ class TTLMarkerSink:
     wait is interrupted. A marker without a code sends nothing.
 
     The sink waits in the session's thread, so each coded marker holds up the
-    display loop by about ``pulse_s``. In a :class:`MultiMarkerSink`, it must
-    come last, after the EyeLink sink, or its wait would delay the sinks after
-    it. A pulse must last long enough for the slowest device that records the
-    lines to sample it, and the default of 10 ms spans two sampling intervals
-    of EEG recorded at 200 Hz. ``pulse_s`` must be greater than 0 and less
-    than 1, and any other value raises ``ValueError``. A port without
-    ``setData`` raises ``TypeError``.
+    display loop for at least ``pulse_s``, and for up to twice as long when it
+    comes less than ``pulse_s`` after the previous pulse ended. In a
+    :class:`MultiMarkerSink`, it must come last, after the EyeLink sink, or its
+    wait would delay the sinks after it. A pulse must last long enough for the
+    slowest device that records the lines to sample it, and the default of
+    10 ms spans two sampling intervals of EEG recorded at 200 Hz. ``pulse_s``
+    must be greater than 0 and less than 1, and any other value raises
+    ``ValueError``. A port without ``setData`` raises ``TypeError``.
 
     The sink has been tested against a stand-in port only, and its pulse
     timing on hardware has not been measured.

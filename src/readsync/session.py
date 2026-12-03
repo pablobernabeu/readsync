@@ -315,16 +315,19 @@ class ReadingSession:
         Where word, region and passage markers are sent. Defaults to in-memory.
         An object without a callable ``send`` method raises ``TypeError``.
     trigger_codes:
-        The integer code that each coded marker label carries to the EEG. The
-        marker sinks send it, and the log records it with the event as
-        ``code``. The default, :data:`readsync.markers.DEFAULT_TRIGGER_CODES`,
-        gives ``passage_onset`` 10, ``passage_offset`` 11, ``prompt`` 20 and
-        ``response`` 30, and ``None`` or an empty mapping sends no codes.
-        ``session_start`` records the table as ``trigger_codes``. It is checked
-        with :func:`readsync.markers.check_trigger_codes` when the session is
-        created, so a label other than those four, a code outside 1 to 255 or
-        a code given to two labels raises ``ValueError``. Anything but a
-        mapping or ``None`` raises ``TypeError``.
+        The trigger code of each coded marker label, as a mapping from the
+        label to an integer from 1 to 255. Events with such a label carry the
+        code as ``code``, and so do their markers. ``EyeLinkMarkerSink`` sends
+        the codes to the eye-tracker's data file, and ``LSLCodeSink`` and
+        ``TTLMarkerSink`` send them to the EEG. The default,
+        :data:`readsync.markers.DEFAULT_TRIGGER_CODES`, gives ``passage_onset``
+        10, ``passage_offset`` 11, ``prompt`` 20 and ``response`` 30, and
+        ``None`` or an empty mapping sends no codes. ``session_start`` records
+        the table as ``trigger_codes``. The table is checked with
+        :func:`readsync.markers.check_trigger_codes` when the session is
+        created, so a label other than those four, a code that is not an
+        integer from 1 to 255 or a code given to two labels raises
+        ``ValueError``. Anything but a mapping or ``None`` raises ``TypeError``.
     layout:
         The fixed-width layout used to compute word interest areas. The presenter
         draws each word at the matching position, so the on-screen geometry and
