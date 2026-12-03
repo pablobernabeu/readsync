@@ -13,10 +13,12 @@ import importlib.util
 import re
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from readsync.trackers import (
+    EyeLinkTracker,
     NullTracker,
     _gaze_from_components,
     _validate_edf_name,
@@ -88,9 +90,26 @@ class _Link(_FakeLink):
         super().__init__()
         self.calls: list[str] = []
         self.commands: list[str] = []
+        self.connected = 1
+        self.break_pressed = 0
+        self.drift_statuses: list[int] = []
+        self.calibration_message = ""
 
     def setOfflineMode(self) -> None:
         self.calls.append("setOfflineMode")
+
+    def isConnected(self) -> int:
+        return self.connected
+
+    def breakPressed(self) -> int:
+        return self.break_pressed
+
+    def doDriftCorrect(self, x: int, y: int, draw: int, allow_setup: int) -> int:
+        self.calls.append(f"doDriftCorrect {x} {y} {draw} {allow_setup}")
+        return self.drift_statuses.pop(0)
+
+    def getCalibrationMessage(self) -> str:
+        return self.calibration_message
 
     def openDataFile(self, name: str) -> int:
         self.calls.append(f"openDataFile {name}")
@@ -105,6 +124,7 @@ class _Pylink:
     """Stands in for the pylink module and hands out one prepared link."""
 
     MISSING_DATA = -32768
+    ESC_KEY = 27
 
     def __init__(self, link: _Link) -> None:
         self.link = link
@@ -116,12 +136,12 @@ class _Pylink:
 
 
 def _connect(
-    monkeypatch: pytest.MonkeyPatch, tracker: object, link: _Link | None = None
+    monkeypatch: pytest.MonkeyPatch, tracker: EyeLinkTracker, link: _Link | None = None
 ) -> _Pylink:
     """Connect ``tracker`` through a stand-in for pylink and return the stand-in."""
     pylink = _Pylink(link or _Link())
     monkeypatch.setitem(sys.modules, "pylink", pylink)
-    tracker.connect()  # type: ignore[attr-defined]
+    tracker.connect()
     return pylink
 
 
@@ -257,6 +277,38 @@ def test_dummy_mode_skips_the_setup_screen_and_the_drift_check() -> None:
     assert tracker._link.calls == []
     assert tracker.last_calibration_message == "not calibrated: pylink dummy mode"
     assert tracker.last_drift_status is None
+
+
+def _linked_tracker(**settings: Any) -> tuple[EyeLinkTracker, _Link]:
+    """An EyeLinkTracker that talks to a stand-in link, as if connected."""
+    tracker = EyeLinkTracker(**settings)
+    link = _Link()
+    tracker._pylink = _Pylink(link)
+    tracker._link = link
+    return tracker, link
+
+
+def test_drift_correct_reports_the_error_and_asks_again_after_escape() -> None:
+    tracker, link = _linked_tracker(screen_size=(1920, 1080))
+    # Escape opened the Setup menu, where the operator may have recalibrated.
+    link.drift_statuses = [27, 0]
+    link.calibration_message = "recalibrated"
+    assert tracker.drift_correct() is None
+    assert (tracker.last_drift_status, tracker.repeat_drift_check) == (27, True)
+    assert tracker.last_calibration_message == "recalibrated"
+    link.calibration_message = "drift 0.42 deg"
+    assert tracker.drift_correct() == 0.42
+    assert (tracker.last_drift_status, tracker.repeat_drift_check) == (0, False)
+    assert link.calls == ["doDriftCorrect 960 540 1 1"] * 2
+
+
+@pytest.mark.parametrize(("connected", "pressed"), [(0, 0), (1, 1)])
+def test_drift_correct_stops_on_a_lost_link_or_a_break_key(connected: int, pressed: int) -> None:
+    tracker, link = _linked_tracker()
+    link.connected, link.break_pressed = connected, pressed
+    with pytest.raises(RuntimeError, match="link was lost, or pylink reported a break"):
+        tracker.drift_correct()
+    assert link.calls == []
 
 
 def test_eyelink_builds_calibration_graphics_from_the_connected_link() -> None:

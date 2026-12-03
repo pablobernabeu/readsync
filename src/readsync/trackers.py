@@ -250,6 +250,7 @@ class EyeLinkTracker:
         self._trials = 0
         self.last_calibration_message: str | None = None
         self.last_drift_status: int | None = None
+        self.repeat_drift_check = False
 
     def connect(self) -> None:
         """Connect to the Host PC, open the data file and configure the tracker.
@@ -344,7 +345,7 @@ class EyeLinkTracker:
         # quality report include it.
         self.last_calibration_message = str(self._link.getCalibrationMessage())
 
-    def drift_correct(self) -> float | None:  # pragma: no cover - requires the host
+    def drift_correct(self) -> float | None:
         """Run a drift check at screen centre and return the reported error.
 
         The session calls this before each passage, while the tracker is idle.
@@ -356,18 +357,31 @@ class EyeLinkTracker:
         returned as the error. The message format and the unit of that number
         still have to be confirmed against the device. In pylink's dummy mode,
         the check is skipped and ``None`` is returned with no status.
+
+        Escape opens the Setup menu, and ``doDriftCorrect`` then returns
+        pylink's ``ESC_KEY``. As in SR Research's examples, the check is then
+        repeated: this check sets ``repeat_drift_check``, and the session runs
+        another, so recording starts only after a check that was not escaped.
+        A lost link, or a break that pylink reports, such as Ctrl-C, raises
+        ``RuntimeError``.
         """
+        self.repeat_drift_check = False
         if self._link is None or self.dummy:
             return None
+        if not self._link.isConnected() or self._link.breakPressed():
+            raise RuntimeError(
+                "the EyeLink link was lost, or pylink reported a break, before the drift check"
+            )
         width, height = self.screen_size
-        status = self._link.doDriftCorrect(width // 2, height // 2, 1, 1)
-        self.last_drift_status = int(status)
+        status = int(self._link.doDriftCorrect(width // 2, height // 2, 1, 1))
+        self.last_drift_status = status
+        message = str(self._link.getCalibrationMessage())
         if status != 0:
             # The check was aborted or escalated into a full recalibration, so
             # refresh the stored outcome for the session to log.
-            self.last_calibration_message = str(self._link.getCalibrationMessage())
+            self.last_calibration_message = message
+            self.repeat_drift_check = status == self._pylink.ESC_KEY
             return None
-        message = str(self._link.getCalibrationMessage())
         for token in message.replace("=", " ").split():
             try:
                 return float(token)
