@@ -36,10 +36,13 @@ class PsychoPyPresenter:
     Parameters
     ----------
     size:
-        Window size in pixels. Interest areas are in this window's pixels, so with
-        an eye-tracker the window must be full screen at the display's
-        resolution, and the tracker's ``screen_size`` must be the same. Opening a
-        window of any other size raises ``RuntimeError``.
+        Window size in PsychoPy's pixels. Interest areas are in this window's
+        pixels, so with an eye-tracker the window must be full screen at the
+        display's resolution, and the tracker's ``screen_size`` must be the
+        same. Opening a window of any other size raises ``RuntimeError``. On a
+        Retina display, PsychoPy's pixels are points, each two of the display's
+        pixels wide. Full screen then needs the resolution that the display
+        looks like in System Settings, and its native resolution is refused.
     fullscreen:
         Run full screen. Use ``False`` for development on a windowed display.
     font:
@@ -101,18 +104,20 @@ class PsychoPyPresenter:
             color=self.background,
             monitor=self.monitor,
             allowGUI=not self.fullscreen,
-            # On high-density (Retina) displays, a pixel then stays one screen
-            # pixel, so the window's size matches the requested size.
-            useRetina=False,
         )
-        actual = tuple(int(round(v)) for v in self._win.size)
+        # On a Retina display, win.size counts the display's pixels, two to a
+        # point, while PsychoPy draws a pix unit one point wide. The window is
+        # therefore measured in the units that the words are drawn in.
+        scale = 2 if self._win.useRetina else 1
+        actual = tuple(int(round(v / scale)) for v in self._win.size)
         if actual != tuple(self.size):
             self._win.close()
             self._win = None
             raise RuntimeError(
                 f"the window opened at {actual[0]}x{actual[1]} pixels, not the "
                 f"requested {self.size[0]}x{self.size[1]}, so words would be drawn "
-                "away from their interest areas. Set size to the display's resolution."
+                "away from their interest areas. Set size to the display's resolution, "
+                "which on a Retina display is the resolution it looks like, in points."
             )
         self._clock = core.Clock()
         self._keyboard = keyboard.Keyboard()

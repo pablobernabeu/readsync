@@ -46,6 +46,32 @@ def test_a_window_of_another_size_is_refused(monkeypatch: pytest.MonkeyPatch) ->
         presenter.start_passage(Passage(id="p", text="hello"), [])
 
 
+def test_a_window_on_a_retina_display_is_measured_in_points(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tests import _fake_psychopy
+
+    # PsychoPy reports the window at 2560x1440 display pixels and draws pix
+    # units one point wide, so the window spans 1280x720 of the units the
+    # words are drawn in.
+    _fake_psychopy.install(monkeypatch, retina=True)
+    presenter = PsychoPyPresenter(size=(1280, 720), fullscreen=False)
+    presenter.start_passage(Passage(id="p", text="hello"), [])
+    assert presenter._win.size == [2560, 1440]
+
+
+def test_full_screen_at_a_retina_displays_native_resolution_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tests import _fake_psychopy
+
+    # A display that looks like 1470x956 has 2940x1912 pixels.
+    _fake_psychopy.install(monkeypatch, actual_size=(2940, 1912), retina=True)
+    presenter = PsychoPyPresenter(size=(2940, 1912))
+    with pytest.raises(RuntimeError, match="opened at 1470x956 .* in points"):
+        presenter.start_passage(Passage(id="p", text="hello"), [])
+
+
 def test_question_text_stays_drawn_on_every_flip(monkeypatch: pytest.MonkeyPatch) -> None:
     from readsync.stimuli import Question
     from tests import _fake_psychopy

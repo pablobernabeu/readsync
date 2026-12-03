@@ -24,8 +24,19 @@ class Clock:
 
 
 class Window:
-    def __init__(self, *, size: list[int], actual: tuple[int, int] | None = None, **_: Any) -> None:
-        self.size = list(actual) if actual is not None else list(size)
+    def __init__(
+        self,
+        *,
+        size: list[int],
+        actual: tuple[int, int] | None = None,
+        retina: bool = False,
+        **_: Any,
+    ) -> None:
+        # As in PsychoPy, a window on a Retina display reports its size in the
+        # display's pixels, two per point.
+        self.useRetina = retina
+        scale = 2 if retina else 1
+        self.size = list(actual) if actual is not None else [scale * v for v in size]
         self.events: list[str] = []
         self._on_flip: list[Any] = []
         self.closed = False
@@ -83,13 +94,21 @@ class Keyboard:
         return [press for press in presses if not keyList or press.name in keyList]
 
 
-def install(monkeypatch: Any, *, actual_size: tuple[int, int] | None = None) -> None:
-    """Put the fake modules in ``sys.modules`` for the duration of a test."""
+def install(
+    monkeypatch: Any, *, actual_size: tuple[int, int] | None = None, retina: bool = False
+) -> None:
+    """Put the fake modules in ``sys.modules`` for the duration of a test.
+
+    ``actual_size`` is the size the window reports, whatever size was asked
+    for, and ``retina`` opens windows as on a Mac with a Retina display.
+    """
     psychopy = types.ModuleType("psychopy")
     core = types.ModuleType("psychopy.core")
     core.Clock = Clock  # type: ignore[attr-defined]
     visual = types.ModuleType("psychopy.visual")
-    visual.Window = lambda **kw: Window(actual=actual_size, **kw)  # type: ignore[attr-defined]
+    visual.Window = lambda **kw: Window(  # type: ignore[attr-defined]
+        actual=actual_size, retina=retina, **kw
+    )
     visual.TextStim = TextStim  # type: ignore[attr-defined]
     hardware = types.ModuleType("psychopy.hardware")
     keyboard = types.ModuleType("psychopy.hardware.keyboard")
