@@ -83,9 +83,10 @@ function nextFrame() {
 const STALL_MS = 250;
 let lastDelivery = 0;
 
-// Each waiting caller receives { signal, frameTime, failed }: the frame's
-// signals, or null, the time at which the camera captured the frame, or
-// undefined when no frame arrived, and whether detection failed. The watchdog's
+// Each waiting caller receives { signal, frameTime, failed }. signal is the
+// frame's signals or null. frameTime is the best known time of the frame's
+// capture (see frameTime in camera.js and the fallback below), and undefined
+// when no frame arrived. failed is set when detection failed. The watchdog's
 // delivery also carries since, the time of the delivery before it.
 function deliver(frame) {
   currentSignal = frame.signal;

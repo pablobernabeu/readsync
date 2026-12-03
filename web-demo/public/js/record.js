@@ -76,10 +76,12 @@ export class ReadingRecorder {
     this.latest = onset;
   }
 
-  // Takes one frame as the detection loop delivers it: its signals, or null,
-  // frameTime, the time at which the camera captured it, or undefined when no
-  // frame arrived, and failed, set when detection failed. A delivery without a
-  // frame carries since, the time of the delivery before it. Also takes the
+  // Takes one frame as the detection loop delivers it, as
+  // { signal, frameTime, failed }. signal is the frame's signals or null.
+  // frameTime is the frame's capture time where the browser reports one, and the
+  // closest known time otherwise (see startDetection in app.js). It is undefined
+  // when no frame arrived, and such a delivery carries since, the time of the
+  // delivery before it. failed is set when detection failed. Also takes the
   // current time, the window's size in pixels and whether the window has moved
   // since calibration. Returns the events to log, the dot to draw as normalised
   // coordinates (or null), whether the dot is valid, the index of the word to
