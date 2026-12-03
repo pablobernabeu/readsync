@@ -282,6 +282,23 @@ def test_a_display_running_slightly_fast_is_not_refused_over_a_long_passage() ->
         session_quality(_passage_at(63.0, 60.0), expected_rate_hz=60)
 
 
+def test_repeats_between_new_samples_do_not_make_a_right_rate_too_low() -> None:
+    # Polled at 144 Hz, with a new sample at every third poll, so 48 Hz.
+    gaze = [
+        {
+            "type": "gaze", "t": i / 144, "tracker_t": (i // 3) * 3 / 144,
+            "x": 1.0, "y": 1.0, "valid": True,
+        }
+        for i in range(1441)
+    ]
+    events = [
+        {"type": "passage_onset", "t": 0.0, "passage": "p1"},
+        *gaze,
+        {"type": "passage_offset", "t": 10.0, "passage": "p1"},
+    ]
+    assert session_quality(events, expected_rate_hz=48).sample_loss == pytest.approx(0.0, abs=0.01)
+
+
 def test_a_passage_left_open_by_the_next_onset_is_reported_incomplete() -> None:
     events = [
         {"type": "passage_onset", "t": 0.0, "passage": "p1"},
