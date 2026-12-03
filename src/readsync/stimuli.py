@@ -226,8 +226,8 @@ class StimulusSet:
             ``session_start`` event.
 
         Pass the result to :meth:`readsync.session.ReadingSession.run_items`.
-        Raises ``ValueError`` if two members of a pair share a condition or if
-        the pairs do not all have the same conditions.
+        Raises ``ValueError`` if two members of a pair share a condition or
+        both lack one, or if the pairs do not all have the same conditions.
         """
         chosen: list[StimulusItem] = []
         pairs: dict[str, list[StimulusItem]] = {}
@@ -244,6 +244,8 @@ class StimulusSet:
             ordered = sorted(members, key=lambda member: str(member.condition))
             conditions = [str(member.condition) for member in ordered]
             if len(set(conditions)) < len(conditions):
+                if sum(member.condition is None for member in members) > 1:
+                    raise ValueError(f"pair {label!r} has two members without a condition")
                 raise ValueError(f"pair {label!r} has two members with the same condition")
             if design is not None and conditions != design:
                 raise ValueError(

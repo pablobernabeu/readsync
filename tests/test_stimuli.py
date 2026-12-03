@@ -448,13 +448,15 @@ def test_an_unseeded_list_is_shuffled_afresh_on_each_call() -> None:
     [
         ([("a", "x"), ("a", "x")], "pair 'a' has two members with the same condition"),
         ([("a", "x"), ("a", "y"), ("b", "x"), ("b", "z")], "earlier pairs"),
+        ([("a", None), ("a", None)], "pair 'a' has two members without a condition"),
     ],
 )
 def test_a_presentation_list_refuses_unmatched_pairs(
-    tmp_path: Path, conditions: list[tuple[str, str]], message: str
+    tmp_path: Path, conditions: list[tuple[str, str | None]], message: str
 ) -> None:
     stim = _set_of(tmp_path, [
-        {"id": f"i{n}", "text": "word", "pair": pair, "condition": condition}
+        {"id": f"i{n}", "text": "word", "pair": pair}
+        | ({"condition": condition} if condition is not None else {})
         for n, (pair, condition) in enumerate(conditions)
     ])
     with pytest.raises(ValueError, match=message):
