@@ -270,17 +270,41 @@ def test_region_markers_fire_on_genuine_transitions_only(tmp_path: Path) -> None
     ]
 
 
-def test_gaze_events_carry_the_session_clock_and_the_tracker_clock(tmp_path: Path) -> None:
+class _OwnClockTracker(NullTracker):
+    """Stamps samples on its own clock, 1000 s ahead of the session clock."""
+
+    def poll(self, t: float) -> GazeSample | None:
+        sample = super().poll(t)
+        if sample is None:
+            return None
+        return GazeSample(t=t + 1000.0, x=sample.x, y=sample.y, valid=sample.valid)
+
+
+def test_gaze_word_and_region_events_carry_the_samples_own_clock(tmp_path: Path) -> None:
     log = EventLog(tmp_path / "s.log", key=new_data_key())
-    session = ReadingSession(
-        participant="p-anon-05",
-        tracker=NullTracker(rate_hz=30),
-        presenter=HeadlessPresenter(seconds_per_passage=0.1, rate_hz=30),
-        log=log,
+    item = StimulusItem(
+        passage=Passage(id="p1", text="the cat sat on the mat"),
+        regions=[Region(id="target", start=1, end=3, layer="decoding")],
     )
-    session.run([Passage(id="p1", text="hello world")])
-    gaze = [e for e in log.events() if e["type"] == "gaze"]
-    assert gaze and all("tracker_t" in e and "t" in e for e in gaze)
+    ReadingSession(
+        participant="p-anon-05",
+        tracker=_OwnClockTracker(width=1920, height=1080, rate_hz=30),
+        presenter=HeadlessPresenter(seconds_per_passage=2.5, rate_hz=30),
+        log=log,
+        layout=FixedWidthLayout(
+            char_width=16, line_height=40, max_chars_per_line=80, x0=50, y0=525
+        ),
+    ).run_items([item])
+    stamped = [
+        e
+        for e in log.events()
+        if e["type"] in ("gaze", "word_enter", "region_enter")
+        or (e["type"] == "region_exit" and e["reason"] == "gaze")
+    ]
+    # The gaze sweeps from 'the' across 'cat' and 'sat' to 'on', so it enters
+    # the region and leaves it.
+    assert {e["type"] for e in stamped} == {"gaze", "word_enter", "region_enter", "region_exit"}
+    assert all(e["tracker_t"] == pytest.approx(e["t"] + 1000.0) for e in stamped)
 
 
 def test_questions_are_skipped_when_the_presenter_cannot_ask(tmp_path: Path) -> None:
