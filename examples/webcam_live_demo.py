@@ -203,7 +203,7 @@ def _pose_instructions(index: int, total: int) -> list[str]:
                 "Follow each dot with your eyes.", "Press SPACE to begin."]
     # The model learns from the head's angle and has no input for its distance
     # from the screen. Each further pose turns the head the other way from the
-    # last, so that three poses or more do not repeat one.
+    # last, so that consecutive poses differ.
     side = "one side" if index % 2 else "the other side"
     return [head, f"Turn your head a little to {side} (about 10 to 15 degrees)",
             "and hold it there at the same distance from the screen.",
