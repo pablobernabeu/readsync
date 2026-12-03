@@ -539,9 +539,8 @@ def _parse_word_zipf(item: dict[str, Any], passage: Passage) -> dict[int, float]
     ``text`` it gives must name that word. Entries built with another
     tokenisation, or left from an earlier version of the text, would attach
     frequencies to the wrong words, so an entry whose ``text`` names another
-    word is refused. An entry with a null
-    ``zipf``, for a word missing from the frequency source, is checked but left
-    out of the map.
+    word is refused. An entry with a null ``zipf``, for a word missing from the
+    frequency source, is checked but left out of the map.
     """
     where = f"item {passage.id!r}"
     entries = _list(item, "words", where)
