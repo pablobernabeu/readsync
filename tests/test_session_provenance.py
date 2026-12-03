@@ -1,8 +1,9 @@
-"""Tests of what a session records about its software and materials."""
+"""Tests of what a session records about its software, materials and set-up."""
 
 from __future__ import annotations
 
 import hashlib
+import math
 import platform
 from datetime import datetime, timezone
 from pathlib import Path
@@ -12,7 +13,7 @@ import pytest
 
 import readsync
 from readsync.security import new_data_key
-from readsync.session import HeadlessPresenter, ReadingSession
+from readsync.session import HeadlessPresenter, ReadingSession, SetupRecord
 from readsync.stimuli import StimulusItem
 from readsync.storage import EventLog
 from readsync.text import FixedWidthLayout, Passage
@@ -100,3 +101,75 @@ def test_one_passage_id_with_two_texts_is_refused_before_the_tracker_connects(
     with pytest.raises(ValueError, match="'p1'"):
         session.run_items(items)
     assert tracker.calls == []
+
+
+def test_session_start_records_the_setup_when_one_is_given(tmp_path: Path) -> None:
+    setup = SetupRecord(
+        viewing_distance_m=0.6, screen_size_m=(0.53, 0.3), head_support="chin rest",
+        lighting="moderate",
+    )
+    start = _session_start(tmp_path, [Passage(id="p1", text="a")], setup=setup)
+    assert start["setup"] == {
+        "viewing_distance_m": 0.6,
+        "screen_size_m": [0.53, 0.3],
+        "head_support": "chin rest",
+        "lighting": "moderate",
+    }
+    assert "setup" not in _session_start(tmp_path / "none", [Passage(id="p1", text="a")])
+
+
+def test_setup_record_is_exported_by_the_package() -> None:
+    assert readsync.SetupRecord is SetupRecord
+    assert "SetupRecord" in readsync.__all__
+
+
+def test_a_setup_record_may_leave_every_field_unset() -> None:
+    assert SetupRecord() == SetupRecord(
+        viewing_distance_m=None, screen_size_m=None, head_support=None, lighting=None
+    )
+
+
+def test_a_screen_size_given_as_a_list_is_kept_as_a_pair() -> None:
+    # A list inside the frozen record could be changed after it was checked.
+    assert SetupRecord(screen_size_m=[0.53, 0.3]).screen_size_m == (0.53, 0.3)
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"viewing_distance_m": 60},  # centimetres typed as metres
+        {"viewing_distance_m": 0},
+        {"viewing_distance_m": -0.6},
+        {"viewing_distance_m": math.nan},
+        {"viewing_distance_m": True},
+        {"viewing_distance_m": "0.6"},
+        {"screen_size_m": (53.0, 30.0)},
+        {"screen_size_m": (0.53, 0.0)},
+        {"screen_size_m": (0.53,)},
+        {"screen_size_m": 0.53},
+        {"head_support": "x" * 61},
+        {"head_support": 1},
+        {"lighting": "dim"},
+    ],
+    ids=lambda fields: f"{next(iter(fields))}={next(iter(fields.values()))!r}"[:40],
+)
+def test_a_setup_record_refuses_a_value_outside_its_limits(fields: dict[str, object]) -> None:
+    with pytest.raises(ValueError, match=next(iter(fields))):
+        SetupRecord(**fields)
+
+
+def test_a_head_support_of_sixty_characters_is_accepted() -> None:
+    assert SetupRecord(head_support="x" * 60).head_support == "x" * 60
+
+
+def test_a_setup_that_is_not_a_setup_record_is_refused(tmp_path: Path) -> None:
+    # A mapping could carry free-form notes about a participant into the
+    # unencrypted CSV export.
+    with pytest.raises(TypeError, match="SetupRecord"):
+        ReadingSession(
+            participant="p",
+            tracker=NullTracker(),
+            presenter=HeadlessPresenter(),
+            log=EventLog(tmp_path / "s.log", key=new_data_key()),
+            setup={"viewing_distance_m": 0.6, "notes": "tired"},
+        )

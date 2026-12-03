@@ -43,6 +43,7 @@ from .session import (
     ReadingSession,
     SessionAborted,
     SessionResult,
+    SetupRecord,
 )
 from .stimuli import Question, StimulusItem, StimulusSet, load_passages, load_stimulus_set
 from .storage import EventLog, IntegrityError, recover_events
@@ -108,6 +109,7 @@ __all__ = [
     "ReadingSession",
     "SessionAborted",
     "SessionResult",
+    "SetupRecord",
     "Presenter",
     "HeadlessPresenter",
     "PsychoPyPresenter",

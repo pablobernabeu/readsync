@@ -24,7 +24,8 @@ them, the frames it dropped as ``dropped_frames``.
 ``session_start`` records the readsync and Python versions and the platform,
 the time in UTC at which the session started, the layout from which the word
 boxes are computed and a SHA-256 digest of each passage's text, so that the log
-shows which software and materials produced it.
+shows which software and materials produced it. It also records the physical
+set-up when a :class:`SetupRecord` is given.
 
 Each passage is one tracker trial. Recording starts at the passage and stops at
 its end, and the drift check runs before recording starts, while the tracker is
@@ -49,10 +50,10 @@ from __future__ import annotations
 import hashlib
 import platform
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
-from typing import Protocol, runtime_checkable
+from typing import Literal, Protocol, runtime_checkable
 
 from ._version import __version__
 from .markers import Marker, MarkerSink, NullMarkerSink
@@ -76,6 +77,7 @@ __all__ = [
     "ReadingSession",
     "SessionAborted",
     "SessionResult",
+    "SetupRecord",
 ]
 
 
@@ -227,6 +229,64 @@ class SessionResult:
     log_head: tuple[int, str]
 
 
+_LIGHTING = ("dark", "moderate", "light")
+
+
+def _check_length(name: str, value: object) -> None:
+    """Raise ``ValueError`` unless ``value`` is a plausible length in metres."""
+    # Screens and viewing distances in reading studies are well under 5 m, and
+    # a value typed in centimetres, such as 60 for 0.6 m, is above that.
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 < value < 5:
+        raise ValueError(
+            f"{name} must be a length in metres, greater than 0 and less than 5, got {value!r}"
+        )
+
+
+@dataclass(frozen=True)
+class SetupRecord:
+    """The physical set-up of a session, recorded with ``session_start``.
+
+    Every field is optional. ``viewing_distance_m`` is the distance from the
+    eyes to the screen and ``screen_size_m`` the width and height of the
+    screen's visible area, all in metres. ``head_support`` names the chin rest
+    or other support, in at most 60 characters. ``lighting`` is the room's
+    lighting, ``dark``, ``moderate`` or ``light``, in the wording of item A8 of
+    the minimal reporting guideline for eye-tracking research (Dunn et al.,
+    2024). Each length must be greater than 0 and less than 5, so that a value
+    typed in centimetres is refused. A value outside these limits raises
+    ``ValueError``.
+
+    The record has no field for notes, because the event CSV is not encrypted,
+    and notes about a participant do not belong in it.
+    """
+
+    viewing_distance_m: float | None = None
+    screen_size_m: tuple[float, float] | None = None
+    head_support: str | None = None
+    lighting: Literal["dark", "moderate", "light"] | None = None
+
+    def __post_init__(self) -> None:
+        if self.viewing_distance_m is not None:
+            _check_length("viewing_distance_m", self.viewing_distance_m)
+        size = self.screen_size_m
+        if size is not None:
+            if isinstance(size, str) or not isinstance(size, Sequence) or len(size) != 2:
+                raise ValueError(
+                    f"screen_size_m must be a (width, height) pair in metres, got {size!r}"
+                )
+            for length in size:
+                _check_length("screen_size_m", length)
+            # A list would stay open to changes after these checks.
+            object.__setattr__(self, "screen_size_m", tuple(size))
+        support = self.head_support
+        if support is not None and (not isinstance(support, str) or len(support) > 60):
+            raise ValueError("head_support must be text of at most 60 characters")
+        if self.lighting is not None and self.lighting not in _LIGHTING:
+            raise ValueError(
+                f"lighting must be one of {', '.join(_LIGHTING)}, got {self.lighting!r}"
+            )
+
+
 class ReadingSession:
     """Run a reading session and record it to an encrypted log.
 
@@ -244,6 +304,9 @@ class ReadingSession:
         The fixed-width layout used to compute word interest areas. The presenter
         draws each word at the matching position, so the on-screen geometry and
         the analysis interest areas agree.
+    setup:
+        The physical set-up, recorded with ``session_start``. Anything other
+        than a :class:`SetupRecord` raises ``TypeError``.
     offline:
         When true (the default), the run is wrapped in a ``NetworkGuard``.
     """
@@ -257,6 +320,7 @@ class ReadingSession:
         log: EventLog,
         marker_sink: MarkerSink | None = None,
         layout: FixedWidthLayout | None = None,
+        setup: SetupRecord | None = None,
         offline: bool = True,
     ) -> None:
         self.participant = participant
@@ -275,6 +339,11 @@ class ReadingSession:
                 f"marker_sink must be a marker sink with a send method, got {self.marker_sink!r}"
             )
         self.layout = layout if layout is not None else FixedWidthLayout()
+        # A mapping could carry free-form notes about a participant into the
+        # unencrypted CSV export, so only the closed record is accepted.
+        if setup is not None and not isinstance(setup, SetupRecord):
+            raise TypeError(f"setup must be a SetupRecord, got a {type(setup).__name__}")
+        self.setup = setup
         self.offline = offline
         self._last_calibration: str | None = None
 
@@ -460,7 +529,7 @@ class ReadingSession:
         return layouts
 
     def _record(self, items: list[StimulusItem]) -> dict[str, object]:
-        """What ``session_start`` records about the software and materials.
+        """What ``session_start`` records about the software, materials and set-up.
 
         Computed before the tracker connects, so that a passage id given to two
         different texts fails before the participant is calibrated.
@@ -485,6 +554,8 @@ class ReadingSession:
                 "platform": platform.platform(),
             },
         }
+        if self.setup is not None:
+            record["setup"] = asdict(self.setup)
         return record
 
     def _describe(self) -> dict[str, object]:
