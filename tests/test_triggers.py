@@ -15,6 +15,7 @@ import sys
 import time
 import types
 import uuid
+from collections.abc import Callable
 from itertools import pairwise
 from pathlib import Path
 
@@ -52,14 +53,18 @@ class _Port:
 
     PsychoPy documents ``setData`` as presenting one unsigned byte on the data
     lines, so the stand-in refuses any other value, through ``struct.pack``.
+    ``now`` gives the time of each call, from the real clock by default.
     """
 
-    def __init__(self, calls: Calls | None = None) -> None:
+    def __init__(
+        self, calls: Calls | None = None, now: Callable[[], float] = time.perf_counter
+    ) -> None:
         self.calls: Calls = calls if calls is not None else []
+        self._now = now
 
     def setData(self, data: int) -> None:  # PsychoPy's name for the method
         struct.pack("B", data)
-        self.calls.append(("set", data, time.perf_counter()))
+        self.calls.append(("set", data, self._now()))
 
 
 class _Tracker:
@@ -74,6 +79,25 @@ class _Tracker:
 
 def _values(calls: Calls) -> list[object]:
     return [value for _, value, _ in calls]
+
+
+class _Clock:
+    """Replaces the clock that readsync.markers reads, advancing 0.1 ms at each reading.
+
+    The module is given a ``time`` that offers ``perf_counter`` alone, so a wait
+    that sleeps or reads another clock fails.
+    """
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # Far from 0, so that a duration taken for a deadline has already passed.
+        self.now = 1000.0
+        monkeypatch.setattr(
+            "readsync.markers.time", types.SimpleNamespace(perf_counter=self.perf_counter)
+        )
+
+    def perf_counter(self) -> float:
+        self.now += 0.0001
+        return self.now
 
 
 def test_the_default_codes_pass_the_check_and_cannot_be_changed() -> None:
@@ -237,12 +261,27 @@ def test_the_code_stream_delivers_codes_through_a_real_outlet() -> None:
         inlet.close_stream()
 
 
-def test_the_ttl_sink_holds_each_code_and_each_rest_for_the_pulse() -> None:
-    port = _Port()
+def test_the_ttl_sink_holds_each_code_and_each_rest_for_the_pulse(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = _Clock(monkeypatch)
+    port = _Port(now=lambda: clock.now)
     sink = TTLMarkerSink(port, pulse_s=0.002)
     assert _values(port.calls) == [0]  # the lines rest from the start
     sink.send(Marker("word_enter", 0.0, {"passage": "p1", "word": 3}))
     assert _values(port.calls) == [0]  # a marker without a code sends nothing
+    sink.send(Marker("passage_onset", 0.0, {"passage": "p1"}, code=10))
+    sink.send(Marker("passage_offset", 0.0, {"passage": "p1"}, code=11))
+    assert _values(port.calls) == [0, 10, 0, 11, 0]
+    # Each wait ends at the first reading at or past its deadline, so each code
+    # and each rest lasts pulse_s plus a reading or two.
+    times = [t for _, _, t in port.calls]
+    assert all(0.002 <= later - earlier <= 0.0025 for earlier, later in pairwise(times))
+
+
+def test_the_ttl_sink_holds_each_code_and_each_rest_on_the_real_clock() -> None:
+    port = _Port()
+    sink = TTLMarkerSink(port, pulse_s=0.002)
     sink.send(Marker("passage_onset", 0.0, {"passage": "p1"}, code=10))
     sink.send(Marker("passage_offset", 0.0, {"passage": "p1"}, code=11))
     assert _values(port.calls) == [0, 10, 0, 11, 0]
@@ -255,19 +294,26 @@ def test_the_ttl_sink_holds_each_code_and_each_rest_for_the_pulse() -> None:
 def test_the_ttl_sink_rests_the_lines_when_a_pulse_is_interrupted(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    port = _Port()
+    clock = _Clock(monkeypatch)
+    port = _Port(now=lambda: clock.now)
     sink = TTLMarkerSink(port, pulse_s=0.002)
+    wait = readsync.markers._wait_until
     waits: list[float] = []
 
     def interrupted(deadline: float) -> None:
         waits.append(deadline)
         if len(waits) == 2:  # the wait while the lines hold the code
             raise KeyboardInterrupt
+        wait(deadline)
 
     monkeypatch.setattr("readsync.markers._wait_until", interrupted)
     with pytest.raises(KeyboardInterrupt):
         sink.send(Marker("passage_onset", 0.0, {"passage": "p1"}, code=10))
     assert _values(port.calls) == [0, 10, 0]
+    sink.send(Marker("passage_offset", 0.0, {"passage": "p1"}, code=11))
+    assert _values(port.calls) == [0, 10, 0, 11, 0]
+    rested, rose = port.calls[2][2], port.calls[3][2]
+    assert rose - rested >= 0.002  # the next code still waits for a whole rest
 
 
 def test_the_ttl_sink_rests_the_lines_when_setting_the_code_fails() -> None:
