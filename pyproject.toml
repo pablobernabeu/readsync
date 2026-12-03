@@ -1,5 +1,5 @@
 [build-system]
-requires = ["hatchling>=1.21"]
+requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [project]
@@ -8,19 +8,22 @@ dynamic = ["version"]
 description = "Toolkit for reading experiments with eye-tracking and EEG markers, with annotated stimuli and an encrypted, tamper-evident session log."
 readme = "README.md"
 requires-python = ">=3.10"
-license = { text = "MIT" }
+# The code is released under the MIT Licence and the bundled stimulus sets under
+# CC BY-SA 4.0, as each set states, so the licence expression names both.
+license = "MIT AND CC-BY-SA-4.0"
+license-files = ["LICENSE", "LICENSES/CC-BY-SA-4.0.txt"]
 authors = [{ name = "Pablo Bernabeu" }]
 keywords = ["reading", "eye-tracking", "psycholinguistics", "EEG", "offline", "open-science"]
 classifiers = [
   "Development Status :: 3 - Alpha",
   "Intended Audience :: Science/Research",
-  "License :: OSI Approved :: MIT License",
   "Programming Language :: Python :: 3.10",
   "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
   "Programming Language :: Python :: 3.14",
   "Topic :: Scientific/Engineering",
+  "Typing :: Typed",
 ]
 
 # The core depends only on cryptography, so the package installs and its tests run
@@ -56,6 +59,7 @@ dev = ["pytest>=8", "ruff>=0.5", "mypy>=1.10"]
 Homepage = "https://github.com/pablobernabeu/readsync"
 Repository = "https://github.com/pablobernabeu/readsync"
 Issues = "https://github.com/pablobernabeu/readsync/issues"
+Changelog = "https://github.com/pablobernabeu/readsync/blob/main/CHANGELOG.md"
 
 # The version is defined once, in the package, and CITATION.cff must match it.
 [tool.hatch.version]
@@ -65,7 +69,7 @@ path = "src/readsync/__init__.py"
 packages = ["src/readsync"]
 
 # The source distribution takes only the paths below, as well as pyproject.toml, the
-# README and the licence, which hatchling always adds. Files written into the
+# README and the licence files, which hatchling always adds. Files written into the
 # working tree therefore stay out of it: an EyeLink data file from a session, or
 # the MediaPipe runtime and model that the browser demo fetches, which only
 # web-demo/.gitignore excludes and hatchling does not read. From the demo, it takes
