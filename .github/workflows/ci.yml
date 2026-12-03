@@ -28,8 +28,9 @@ jobs:
         extras: ["dev,eyelink,lsl"]
         include:
           # SR Research publishes no pylink wheel for Python 3.15, so these jobs
-          # leave out the eyelink extra and skip the dummy-mode test. Move 3.15
-          # into the list above once pylink has a wheel for it.
+          # leave out the eyelink extra and skip the dummy-mode test. Once pylink
+          # has a wheel for it, move 3.15 into the list above and drop the
+          # condition on the pylink check below.
           - os: ubuntu-latest
             python-version: "3.15"
             extras: "dev,lsl"
@@ -45,6 +46,13 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - name: Install
         run: python -m pip install -e ".[${{ matrix.extras }}]"
+      # The tests that use pylsl and pylink skip when the library is missing, so
+      # without these checks a dropped or misspelt extra would pass unnoticed.
+      - name: Check that the extras installed pylsl
+        run: python -c "import pylsl"
+      - name: Check that the extras installed pylink
+        if: matrix.python-version != '3.15'
+        run: python -c "import pylink"
       - name: Lint
         run: ruff check .
       - name: Type-check
