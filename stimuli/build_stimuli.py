@@ -117,6 +117,11 @@ LOW_MAX = 3.6   # Zipf at or below this counts as low frequency
 # clearly different in length.
 ZIPF_MATCH = 0.6  # largest allowed Zipf gap within a length pair
 MIN_LEN_DIFF = 3  # smallest allowed letter difference within a length pair
+# Matching each pair within ZIPF_MATCH still lets one condition be the more
+# frequent in most pairs, so the build also warns when the condition means
+# differ by more than this. On the logarithmic Zipf scale, 0.1 is a frequency
+# ratio of about 1.26.
+MAX_MEAN_ZIPF_GAP = 0.1
 
 WORDFREQ_CITATION = (
     "Frequencies: Speer, R. (2022). rspeer/wordfreq: v3.0 (Version 3.0.2) "
@@ -212,7 +217,8 @@ PAIRS = [
 
 # Matched frame pairs for the word-length manipulation. Each frame is identical
 # except for the target word, which is short in one and long in the other while
-# their frequencies stay close, so word length is the property deliberately varied.
+# their frequencies stay close, within each pair and on average, so word length is
+# the property deliberately varied.
 LENGTH_PAIRS = [
     {"pair": "L01",
      "short": "He wanted a good job after leaving the school.",
@@ -236,11 +242,11 @@ LENGTH_PAIRS = [
      "short": "They booked a long trip to the rocky coast.",
      "long": "They booked a long journey to the rocky coast."},
     {"pair": "L08",
-     "short": "The teacher set a hard task for the class.",
-     "long": "The teacher set a hard assignment for the class."},
+     "short": "The family left the pet with a neighbour on Monday.",
+     "long": "The family left the animal with a neighbour on Monday."},
     {"pair": "L09",
-     "short": "They agreed on a clear plan for the year.",
-     "long": "They agreed on a clear strategy for the year."},
+     "short": "They measured the gap between the two old posts.",
+     "long": "They measured the distance between the two old posts."},
     {"pair": "L10",
      "short": "He carried the tool across the busy yard.",
      "long": "He carried the equipment across the busy yard."},
@@ -261,7 +267,7 @@ LENGTH_PAIRS = [
      "long": "They waited outside the theatre before the evening show."},
     {"pair": "L16",
      "short": "She explained the aim of the new research project.",
-     "long": "She explained the objective of the new research project."},
+     "long": "She explained the purpose of the new research project."},
     {"pair": "L17",
      "short": "They painted the house during the warm dry summer.",
      "long": "They painted the building during the warm dry summer."},
@@ -461,7 +467,10 @@ def build_length() -> dict[str, object]:
         if zs is None or zl is None:
             print(f"  drop {pair['pair']}: no frequency for {short_word}={zs} {long_word}={zl}")
             continue
-        if abs(zs - zl) > ZIPF_MATCH:
+        # The Zipf values carry two decimals, and rounding the gap to two keeps
+        # a pair exactly ZIPF_MATCH apart, which float subtraction can put just
+        # above it.
+        if round(abs(zs - zl), 2) > ZIPF_MATCH:
             print(f"  drop {pair['pair']}: zipf gap {abs(zs - zl):.2f} > {ZIPF_MATCH} "
                   f"({short_word}={zs}/{long_word}={zl})")
             continue
@@ -479,6 +488,18 @@ def build_length() -> dict[str, object]:
                              "layer": "decoding"}],
                 "words": word_frequencies(text),
             })
+    shorts = [t["target"]["zipf"] for t in items if t["condition"] == "short"]
+    longs = [t["target"]["zipf"] for t in items if t["condition"] == "long"]
+    means = ""
+    if shorts:
+        mean_short, mean_long = sum(shorts) / len(shorts), sum(longs) / len(longs)
+        print(f"  mean Zipf: short {mean_short:.2f}, long {mean_long:.2f}")
+        if round(abs(mean_short - mean_long), 2) > MAX_MEAN_ZIPF_GAP:
+            print(f"  warning: the condition means differ by more than {MAX_MEAN_ZIPF_GAP}")
+        means = (
+            " Across pairs, the short and long targets have mean Zipf values of "
+            f"{mean_short:.2f} and {mean_long:.2f}."
+        )
     print(f"  kept {len(items) // 2} pairs ({len(items)} items)")
     return {
         "name": "Controlled word-length reading set (English)",
@@ -490,7 +511,7 @@ def build_length() -> dict[str, object]:
                   "same sentence with a different target word, a short word in one member "
                   "and a long word in the other, "
                   f"with Zipf values no more than {ZIPF_MATCH} apart, so word length is the "
-                  "property deliberately varied. Syllable count and morphological "
+                  f"property deliberately varied.{means} Syllable count and morphological "
                   "complexity covary with length, and predictability is not normed.",
         "items": items,
     }

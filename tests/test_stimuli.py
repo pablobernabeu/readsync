@@ -103,9 +103,16 @@ def test_length_set_is_a_clean_length_manipulation() -> None:
         by_pair.setdefault(str(item.properties["pair"]), {})[item.condition] = item
     for cells in by_pair.values():
         short, long = cells["short"], cells["long"]
-        # Length differs by at least three letters; frequency stays matched.
+        # Length differs by at least three letters, and frequency stays within
+        # 0.6 in each pair.
         assert long.properties["length"] - short.properties["length"] >= 3
         assert abs(short.properties["zipf"] - long.properties["zipf"]) <= 0.6
+    # Frequency is also matched on average, so it cannot stand in for length.
+    gaps = [
+        cells["short"].properties["zipf"] - cells["long"].properties["zipf"]
+        for cells in by_pair.values()
+    ]
+    assert abs(sum(gaps) / len(gaps)) <= 0.1
 
 
 def test_naturalistic_set_has_per_word_frequencies_and_questions() -> None:
@@ -147,6 +154,43 @@ def test_no_target_word_recurs_in_another_bundled_item() -> None:
         forms: set[str] = build.inflections(word)
         clashes = [o.passage.id for o in items if group(o) != group(item) and forms & words(o)]
         assert not clashes, f"{word!r} of {item.passage.id} also appears in {clashes}"
+
+
+def _length_build(zipfs: dict[str, float], targets: list[tuple[str, str]]) -> ModuleType:
+    """The build script with a stand-in frequency table and one length pair per
+    pair of target words."""
+    build = _build_script()
+    build._lookup = zipfs.get
+    build.LENGTH_PAIRS = [
+        {"pair": f"T{n}", "short": f"They saw the {short} today.",
+         "long": f"They saw the {long} today."}
+        for n, (short, long) in enumerate(targets, start=1)
+    ]
+    return build
+
+
+def test_the_length_build_keeps_a_pair_exactly_at_the_zipf_limit() -> None:
+    # 4.87 - 4.27 is 0.6000000000000005 in floating point.
+    build = _length_build({"cat": 4.87, "elephant": 4.27}, [("cat", "elephant")])
+    assert [item["id"] for item in build.build_length()["items"]] == ["T1s", "T1l"]
+
+
+def test_the_length_build_reports_and_records_the_condition_means(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    zipfs = {"cat": 5.0, "elephant": 4.6, "dog": 5.0, "crocodile": 4.7}
+    targets = [("cat", "elephant"), ("dog", "crocodile")]
+    design = _length_build(zipfs, targets).build_length()["design"]
+    out = capsys.readouterr().out
+    assert "mean Zipf: short 5.00, long 4.65" in out
+    assert "warning: the condition means differ by more than 0.1" in out
+    assert "the short and long targets have mean Zipf values of 5.00 and 4.65" in design
+
+    zipfs = {"cat": 4.8, "elephant": 4.7, "dog": 4.6, "crocodile": 4.7}
+    _length_build(zipfs, targets).build_length()
+    out = capsys.readouterr().out
+    assert "mean Zipf: short 4.70, long 4.70" in out
+    assert "warning" not in out
 
 
 def test_inflections_cover_regular_and_listed_irregular_forms() -> None:
