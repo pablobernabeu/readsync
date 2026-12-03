@@ -63,10 +63,15 @@ def ias_text(areas: Sequence[InterestArea]) -> str:
 
 
 def write_ias(areas: Sequence[InterestArea], path: str | Path) -> Path:
-    """Write the interest-area set for ``areas`` to ``path`` and return it."""
+    """Write the interest-area set for ``areas`` to ``path`` and return it.
+
+    An existing file is never replaced. ``FileExistsError`` is raised instead,
+    so one session's set cannot overwrite another's.
+    """
     out = Path(path)
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(ias_text(areas), encoding="utf-8")
+    with out.open("x", encoding="utf-8") as handle:
+        handle.write(ias_text(areas))
     return out
 
 

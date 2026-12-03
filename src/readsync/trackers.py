@@ -178,7 +178,11 @@ class EyeLinkTracker:
         :meth:`close`. Validated against the Host PC filename limit.
     receive_to:
         Local path for the fetched data file. Defaults to ``edf_name`` in the
-        working directory.
+        working directory. Give each session its own local data file.
+        :meth:`connect` refuses one that already exists or that has
+        interest-area sets named after it, because pylink would save the new
+        data file under another, unused name, and the new sets would replace
+        the earlier session's.
     graphics:
         A ready-made calibration graphics environment. When neither this nor
         ``graphics_factory`` is given, pylink's built-in graphics are used.
@@ -238,6 +242,12 @@ class EyeLinkTracker:
         self.last_drift_status: int | None = None
 
     def connect(self) -> None:
+        """Connect to the Host PC, open the data file and configure the tracker.
+
+        Raises ``FileExistsError`` before the Host PC is reached when an earlier
+        session's local data file or interest-area sets already use this
+        session's names.
+        """
         try:
             import pylink
         except ImportError as exc:
@@ -245,7 +255,34 @@ class EyeLinkTracker:
                 "pylink is not installed. Install the SR Research SDK on the lab "
                 "machine, or use NullTracker for development."
             ) from exc
+        self._refuse_earlier_files()
         self._configure(pylink)  # pragma: no cover - requires the EyeLink host
+
+    def _local_edf(self) -> Path:
+        """The local path of the data file, beside which the interest-area sets go."""
+        return Path(self.receive_to or self.edf_name)
+
+    def _refuse_earlier_files(self) -> None:
+        """Refuse names that an earlier session's local files already use.
+
+        Names are compared ignoring case, as on Windows and macOS. Only the
+        sets that :meth:`begin_trial` would name are matched, so a set such as
+        ``P1_PRAC_001.ias`` beside ``P1.edf`` belongs to another session.
+        """
+        local = self._local_edf()
+        names = [re.escape(local.name)]
+        if self.interest_area_files:
+            names.append(rf"{re.escape(local.stem)}_[0-9]{{3,}}\.ias")
+        taken = re.compile("|".join(names), re.IGNORECASE)
+        found: list[Path] = []
+        if local.parent.is_dir():
+            found = sorted(path for path in local.parent.iterdir() if taken.fullmatch(path.name))
+        if found:
+            raise FileExistsError(
+                f"{found[0]} is from an earlier session. Give each session its own "
+                "receive_to, or its own edf_name when receive_to is not set, so that "
+                "its data file and interest-area sets do not replace another session's."
+            )
 
     def _configure(self, pylink: Any) -> None:  # pragma: no cover - requires the host
         self._pylink = pylink
@@ -369,9 +406,9 @@ class EyeLinkTracker:
         self._trials += 1
         ias_file = None
         if self.interest_area_files:
-            # Named by the data file and the trial's position in the session, so
-            # sets from different sessions or repeated passages cannot collide.
-            local_edf = Path(self.receive_to or self.edf_name)
+            # Named after the local data file and the trial's position in the
+            # session. connect() refuses names that an earlier session used.
+            local_edf = self._local_edf()
             ias_file = f"{local_edf.stem}_{self._trials:03d}.ias"
             write_ias(areas, local_edf.parent / ias_file)
         for message in trial_start_messages(trial_id, ias_file):

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from readsync.dataviewer import (
     ias_text,
     trial_end_messages,
@@ -32,6 +34,13 @@ def test_ias_text_has_one_tab_separated_rectangle_per_word() -> None:
 
 def test_write_ias_creates_the_file(tmp_path: Path) -> None:
     out = write_ias(_areas(), tmp_path / "sets" / "p1.ias")
+    assert out.read_text(encoding="utf-8") == ias_text(_areas())
+
+
+def test_write_ias_never_replaces_a_file(tmp_path: Path) -> None:
+    out = write_ias(_areas(), tmp_path / "p1.ias")
+    with pytest.raises(FileExistsError):
+        write_ias(_areas()[:1], out)
     assert out.read_text(encoding="utf-8") == ias_text(_areas())
 
 

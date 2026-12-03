@@ -10,6 +10,7 @@ the marker routing, none of which need a device.
 from __future__ import annotations
 
 import importlib.util
+import re
 import sys
 from pathlib import Path
 
@@ -78,6 +79,89 @@ class _FakeLink:
 
     def sendMessage(self, text: str) -> None:
         self.messages.append(text)
+
+
+class _Link(_FakeLink):
+    """Stands in for pylink's ``EyeLink`` and records the calls made on it."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.calls: list[str] = []
+        self.commands: list[str] = []
+
+    def setOfflineMode(self) -> None:
+        self.calls.append("setOfflineMode")
+
+    def openDataFile(self, name: str) -> int:
+        self.calls.append(f"openDataFile {name}")
+        return 0
+
+    def sendCommand(self, command: str) -> int:
+        self.commands.append(command)
+        return 0
+
+
+class _Pylink:
+    """Stands in for the pylink module and hands out one prepared link."""
+
+    MISSING_DATA = -32768
+
+    def __init__(self, link: _Link) -> None:
+        self.link = link
+        self.addresses: list[str | None] = []
+
+    def EyeLink(self, address: str | None) -> _Link:
+        self.addresses.append(address)
+        return self.link
+
+
+def _connect(
+    monkeypatch: pytest.MonkeyPatch, tracker: object, link: _Link | None = None
+) -> _Pylink:
+    """Connect ``tracker`` through a stand-in for pylink and return the stand-in."""
+    pylink = _Pylink(link or _Link())
+    monkeypatch.setitem(sys.modules, "pylink", pylink)
+    tracker.connect()  # type: ignore[attr-defined]
+    return pylink
+
+
+@pytest.mark.parametrize("leftover", ["s01.edf", "S01.EDF", "s01_001.ias", "S01_1000.ias"])
+def test_connect_refuses_files_an_earlier_session_left(
+    leftover: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from readsync.trackers import EyeLinkTracker
+
+    # Names are compared ignoring case, as Windows and macOS compare them.
+    (tmp_path / leftover).write_text("", encoding="utf-8")
+    tracker = EyeLinkTracker(edf_name="s01", receive_to=str(tmp_path / "s01.edf"))
+    pylink = _Pylink(_Link())
+    monkeypatch.setitem(sys.modules, "pylink", pylink)
+    with pytest.raises(FileExistsError, match=re.escape(leftover)):
+        tracker.connect()
+    assert pylink.addresses == []  # refused before the tracker was reached
+
+
+@pytest.mark.parametrize("other", ["P1_PRAC_001.ias", "p1_01.ias", "p1_001.ias.txt", "p10.edf"])
+def test_connect_accepts_files_that_another_session_named(
+    other: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from readsync.trackers import EyeLinkTracker
+
+    (tmp_path / other).write_text("", encoding="utf-8")
+    tracker = EyeLinkTracker(edf_name="p1", receive_to=str(tmp_path / "p1.edf"))
+    assert _connect(monkeypatch, tracker).addresses == ["100.1.1.1"]
+
+
+def test_connect_ignores_leftover_sets_when_it_writes_none(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from readsync.trackers import EyeLinkTracker
+
+    (tmp_path / "s01_001.ias").write_text("", encoding="utf-8")
+    tracker = EyeLinkTracker(
+        edf_name="s01", receive_to=str(tmp_path / "s01.edf"), interest_area_files=False
+    )
+    assert _connect(monkeypatch, tracker).addresses == ["100.1.1.1"]
 
 
 def test_eyelink_trial_messages_and_interest_area_file(tmp_path: Path) -> None:
