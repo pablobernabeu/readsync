@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
+import json
 import math
 import platform
 import sys
@@ -22,7 +23,7 @@ from typing import Any
 
 import pytest
 
-from readsync import EventLog, __version__, new_data_key
+from readsync import EventLog, __version__, load_bundled_set, new_data_key
 from readsync.text import Passage
 from readsync.webcam import GazeSignals
 
@@ -365,14 +366,14 @@ class _Estimator:
 
 
 def _run_main(
-    demo: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    demo: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *options: str
 ) -> list[dict[str, Any]]:
-    """Run the demo's ``main`` over one passage and return the events in its log.
+    """Run the demo's ``main`` with ``options`` and return the events in its log.
 
     The events are read from the log itself, since the CSV export may leave out
     fields such as ``started_utc``. With one sample per target and no settling
     time, each calibration target takes one frame. Every key press is SPACE, so
-    the calibration is accepted and the passage is shown for one frame.
+    the calibration is accepted and each passage is shown for one frame.
     """
     logs: list[EventLog] = []
 
@@ -385,9 +386,10 @@ def _run_main(
     monkeypatch.chdir(tmp_path)
     model = tmp_path / "face_landmarker.task"
     model.write_bytes(b"stand-in")
-    monkeypatch.setattr(sys, "argv", ["webcam_live_demo.py", "--model", str(model), "--poses", "1"])
+    monkeypatch.setattr(
+        sys, "argv", ["webcam_live_demo.py", "--model", str(model), "--poses", "1", *options]
+    )
     monkeypatch.setattr(demo, "MediaPipeIrisEstimator", _Estimator)
-    monkeypatch.setattr(demo, "load_passages", lambda path: [Passage(id="p1", text=_TEXT)])
     monkeypatch.setattr(demo, "SETTLE_SECONDS", 0.0)
     monkeypatch.setattr(demo, "SAMPLES_PER_TARGET", 1)
     monkeypatch.setattr(demo.cv2, "VideoCapture", _Capture)
@@ -399,10 +401,22 @@ def _run_main(
     return log.events()
 
 
+def _one_passage(tmp_path: Path) -> tuple[str, str]:
+    """The options that give the demo one passage, ``p1``, whose text is ``_TEXT``."""
+    path = tmp_path / "one_passage.json"
+    path.write_text(json.dumps([{"id": "p1", "text": _TEXT}]), encoding="utf-8")
+    return "--stimuli", str(path)
+
+
+def _shown(events: list[dict[str, Any]]) -> list[str]:
+    """The ids of the passages shown, in order."""
+    return [e["passage"] for e in events if e["type"] == "passage_onset"]
+
+
 def test_each_calibration_records_the_cameras_resolution(
     demo: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    events = _run_main(demo, monkeypatch, tmp_path)
+    events = _run_main(demo, monkeypatch, tmp_path, *_one_passage(tmp_path))
     assert [e["type"] for e in events if e["type"] in ("calibration", "session_end")] == [
         "calibration",
         "session_end",
@@ -426,7 +440,7 @@ def test_the_session_start_records_the_software_and_materials(
             return moment.astimezone(timezone(timedelta(hours=9))).replace(tzinfo=None)
 
     monkeypatch.setattr(demo, "datetime", _Clock)
-    events = _run_main(demo, monkeypatch, tmp_path)
+    events = _run_main(demo, monkeypatch, tmp_path, *_one_passage(tmp_path))
     (start,) = [e for e in events if e["type"] == "session_start"]
     assert start["software"] == {
         "readsync": __version__,
@@ -438,6 +452,25 @@ def test_the_session_start_records_the_software_and_materials(
     assert start["passages_sha256"] == {
         "p1": hashlib.sha256(_TEXT.encode("utf-8")).hexdigest()
     }
+
+
+def test_the_demo_shows_a_list_of_the_frequency_set_in_the_order_of_the_seed(
+    demo: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    events = _run_main(demo, monkeypatch, tmp_path, "--list", "1", "--seed", "3")
+    chosen = load_bundled_set("controlled_freq_en").presentation_list(1, seed=3)
+    planned = [item.passage.id for item in chosen]
+    (start,) = [e for e in events if e["type"] == "session_start"]
+    assert start["planned"] == planned
+    assert _shown(events) == planned
+
+
+def test_the_demo_shows_another_bundled_set_by_name(
+    demo: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    events = _run_main(demo, monkeypatch, tmp_path, "--stimuli", "naturalistic_en", "--seed", "2")
+    chosen = load_bundled_set("naturalistic_en").presentation_list(0, seed=2)
+    assert _shown(events) == [item.passage.id for item in chosen]
 
 
 def _main_with_a_refused_model(

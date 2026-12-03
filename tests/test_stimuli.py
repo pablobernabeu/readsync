@@ -1,10 +1,11 @@
-"""Tests for the stimulus loader, including the bundled annotated sets."""
+"""Tests for the stimulus loader, the bundled annotated sets and the examples' use of them."""
 
 from __future__ import annotations
 
 import importlib.util
 import json
 import re
+import runpy
 import string
 import sys
 import unicodedata
@@ -14,6 +15,7 @@ from collections import Counter
 from importlib.resources import files
 from pathlib import Path
 from types import ModuleType
+from typing import Any
 
 import pytest
 
@@ -612,6 +614,47 @@ def test_the_package_exports_the_bundled_set_loader() -> None:
     assert readsync.load_bundled_set is load_bundled_set
     assert readsync.BUNDLED_SETS is BUNDLED_SETS
     assert {"load_bundled_set", "BUNDLED_SETS"} <= set(readsync.__all__)
+
+
+def _run_example(
+    script: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *options: str
+) -> list[dict[str, Any]]:
+    """Run an example as a script with ``options`` and return its session's events.
+
+    A headless presenter and the synthetic tracker take the place of PsychoPy
+    and the webcam. The example's log is kept, so that its events can be read.
+    """
+    logs: list[readsync.EventLog] = []
+
+    class _Log(readsync.EventLog):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            super().__init__(*args, **kwargs)
+            logs.append(self)
+
+    def presenter(**kwargs: Any) -> readsync.HeadlessPresenter:
+        return readsync.HeadlessPresenter(seconds_per_passage=0.1)
+
+    monkeypatch.setattr(readsync, "EventLog", _Log)
+    monkeypatch.setattr(readsync, "PsychoPyPresenter", presenter)
+    monkeypatch.setattr(readsync, "WebcamTracker", lambda **kwargs: readsync.NullTracker())
+    monkeypatch.setattr(sys, "argv", [script, *options])
+    monkeypatch.chdir(tmp_path)
+    runpy.run_path(str(_ROOT / "examples" / script), run_name="__main__")
+    (log,) = logs
+    return log.events()
+
+
+@pytest.mark.parametrize(
+    ("script", "name"),
+    [("run_session.py", "naturalistic_en"), ("webcam_session.py", "controlled_freq_en")],
+)
+def test_the_examples_show_a_list_of_a_bundled_set_in_the_order_of_the_seed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, script: str, name: str
+) -> None:
+    events = _run_example(script, monkeypatch, tmp_path, "--list", "1", "--seed", "3")
+    (start,) = [e for e in events if e["type"] == "session_start"]
+    chosen = load_bundled_set(name).presentation_list(1, seed=3)
+    assert start["planned"] == [item.passage.id for item in chosen]
 
 
 @pytest.mark.parametrize(
