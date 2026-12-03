@@ -8,7 +8,10 @@ matter, has been run only through the example scripts.
 
 from __future__ import annotations
 
+import runpy
 import sys
+import warnings
+from pathlib import Path
 
 import pytest
 
@@ -224,3 +227,46 @@ def test_an_unmeasured_refresh_rate_leaves_dropped_frames_unknown(
     assert presenter.dropped_frames() is None
     # PsychoPy's own guess of 60 Hz still sets the threshold for its warnings.
     assert presenter._win.refreshThreshold == pytest.approx(1.2 / 60)
+
+
+def test_the_example_session_runs_on_a_display_faster_than_60_hz(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from tests import _fake_psychopy
+
+    _fake_psychopy.install(monkeypatch, frame_rate=120.0)
+    now = [0.0]
+
+    class _Window(_fake_psychopy.Window):
+        def flip(self) -> None:
+            super().flip()
+            now[0] += 1 / 120
+
+    class _Clock(_fake_psychopy.Clock):
+        def getTime(self) -> float:
+            return now[0]
+
+    class _Reader(_fake_psychopy.Keyboard):
+        """Presses the first key the presenter listens for at every tenth poll."""
+
+        polls = 0
+
+        def getKeys(
+            self, keyList: list[str] | None = None, waitRelease: bool = True
+        ) -> list[_fake_psychopy.KeyPress]:
+            self.polls += 1
+            if not keyList or self.polls % 10:
+                return []
+            return [_fake_psychopy.KeyPress(keyList[0], 0.5)]
+
+    visual = sys.modules["psychopy.visual"]
+    monkeypatch.setattr(visual, "Window", lambda **kw: _Window(frame_rate=120.0, **kw))
+    monkeypatch.setattr(sys.modules["psychopy.core"], "Clock", _Clock)
+    monkeypatch.setattr(sys.modules["psychopy.hardware.keyboard"], "Keyboard", _Reader)
+    monkeypatch.chdir(tmp_path)
+    example = Path(__file__).resolve().parent.parent / "examples" / "run_session.py"
+    main = runpy.run_path(str(example), run_name="example")["main"]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        main()
+    assert "quality report at" in capsys.readouterr().out

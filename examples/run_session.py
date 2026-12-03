@@ -10,12 +10,19 @@ Requirements:
 
     pip install -e ".[present]"      # from the repository root: PsychoPy and a display
 
+PsychoPy 2026.2 needs Python 3.10 to 3.12.
+
 NullTracker stands in for the eye-tracker, so the example runs on any machine
 with a screen. With an EyeLink, the tracker is an EyeLinkTracker whose
 screen_size matches the window. Open the presenter full screen at the display's
 resolution and pass EyeLinkMarkerSink(tracker) as the marker sink, so that the
-markers reach the data file. examples/webcam_session.py shows the webcam tracker in the same
-place.
+markers reach the data file. To calibrate in the presenter's window, as SR
+Research's PsychoPy examples do, install the psychopy-eyelink-coregraphics
+package from PyPI and give the tracker
+graphics_factory=lambda link: EyeLinkCoreGraphicsPsychoPy(link, presenter.window).
+Without it, pylink's built-in graphics need SDL2 libraries from the EyeLink
+Developers Kit and draw in a full-screen window of their own.
+examples/webcam_session.py shows the webcam tracker in the same place.
 """
 
 from __future__ import annotations
@@ -56,7 +63,7 @@ def main() -> None:
         participant=participant,
         # The synthetic gaze from NullTracker exercises the screen path without a
         # device.
-        tracker=NullTracker(width=size[0], height=size[1], rate_hz=60),
+        tracker=NullTracker(width=size[0], height=size[1]),
         presenter=PsychoPyPresenter(size=size, fullscreen=False),
         log=log,
         layout=layout,
@@ -65,7 +72,12 @@ def main() -> None:
     result = session.run_items(items)
     out = log_to_csv(log, f"export/{participant}-s1.csv")
     interest_areas_to_csv(items, "export/interest_areas.csv", layout)
-    report = log_quality(log, expected_rate_hz=60)
+    # No rate is given, so each passage's loss is measured against the frames
+    # it polled, which its passage_offset records. One new sample per frame is
+    # right for NullTracker, which returns a sample at every frame, and for an
+    # EyeLink, which samples faster than a display refreshes. A fixed rate
+    # would be wrong on any display that does not refresh at that rate.
+    report = log_quality(log)
     report_path = quality_to_json(report, f"export/{participant}-s1.quality.json")
     print(f"recorded {result.n_events} events for {result.participant}")
     print(f"comprehension: {report.n_correct}/{report.n_responses} correct")
