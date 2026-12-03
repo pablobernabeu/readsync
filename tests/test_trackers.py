@@ -93,14 +93,17 @@ def test_null_tracker_describes_its_gaze_as_synthetic() -> None:
     assert NullTracker().describe() == {"backend": "null", "synthetic": True}
 
 
-def test_eyelink_connect_without_pylink_raises_clearly(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_eyelink_connect_without_pylink_raises_clearly(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from readsync.trackers import EyeLinkTracker
 
     monkeypatch.setitem(sys.modules, "pylink", None)  # makes `import pylink` fail
+    # A missing pylink is reported before the files that an earlier session left.
+    (tmp_path / "s01.edf").write_text("", encoding="utf-8")
+    tracker = EyeLinkTracker(edf_name="s01", receive_to=str(tmp_path / "s01.edf"))
     with pytest.raises(RuntimeError, match="pylink is not installed"):
-        EyeLinkTracker().connect()
-
-
+        tracker.connect()
 
 
 class _FakeLink:
@@ -165,6 +168,7 @@ class _Link(_FakeLink):
         return self.start_result
 
     def eyeAvailable(self) -> int:
+        self.calls.append("eyeAvailable")
         return self.eyes
 
     def stopRecording(self) -> None:
@@ -259,6 +263,16 @@ def test_connect_accepts_files_that_another_session_named(
     assert _connect(monkeypatch, tracker).addresses == ["100.1.1.1"]
 
 
+def test_connect_accepts_a_receive_to_in_a_folder_not_yet_made(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from readsync.trackers import EyeLinkTracker
+
+    # The first trial's interest-area set makes the folder.
+    tracker = EyeLinkTracker(edf_name="s01", receive_to=str(tmp_path / "P07" / "s01.edf"))
+    assert _connect(monkeypatch, tracker).addresses == ["100.1.1.1"]
+
+
 def test_connect_ignores_leftover_sets_when_it_writes_none(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -297,6 +311,11 @@ def test_connect_sends_the_sample_fields_a_study_asks_for(
     assert minimal.file_sample_data == "LEFT,RIGHT,GAZE,STATUS"
 
 
+def test_eyelink_accepts_every_documented_sample_field() -> None:
+    fields = "LEFT,RIGHT,GAZE,GAZERES,HREF,PUPIL,RAW,AREA,HTARGET,STATUS,BUTTON,INPUT"
+    assert EyeLinkTracker(file_sample_data=fields).file_sample_data == fields
+
+
 @pytest.mark.parametrize(
     ("fields", "problem"),
     [
@@ -315,13 +334,19 @@ def test_connect_names_the_software_in_the_data_file_and_reads_the_host_version(
 ) -> None:
     import readsync
 
-    link = _Link()
+    class _OrderedLink(_Link):
+        """Records the commands among the other calls, in order."""
+
+        def sendCommand(self, command: str) -> int:
+            self.calls.append(f"sendCommand {command}")
+            return super().sendCommand(command)
+
+    link = _OrderedLink()
     tracker = EyeLinkTracker(edf_name="s01", receive_to=str(tmp_path / "s01.edf"))
     _connect(monkeypatch, tracker, link)
     # The preamble is added to the header of the data file that is open.
-    assert link.calls[:2] == ["setOfflineMode", "openDataFile s01.edf"]
     preamble = f"add_file_preamble_text 'RECORDED BY readsync {readsync.__version__}'"
-    assert link.commands[0] == preamble
+    assert link.calls[:3] == ["setOfflineMode", "openDataFile s01.edf", f"sendCommand {preamble}"]
     assert link.version_reads == 1
     assert tracker.describe() == {
         "backend": "eyelink",
@@ -360,8 +385,8 @@ def test_describe_records_no_host_version_in_dummy_mode(
     pylink = _connect(monkeypatch, tracker, link)
     assert link.version_reads == 0
     assert tracker.describe()["host_version"] is None
-    pylink.__version__ = None  # type: ignore[assignment]
-    assert tracker.describe()["pylink"] is None
+    pylink.__version__ = (2, 2, 596)  # type: ignore[assignment]
+    assert tracker.describe()["pylink"] is None  # recorded only as a string
 
 
 def test_connect_raises_when_the_tracker_refuses_a_setting(
@@ -530,6 +555,14 @@ def test_eyelink_closes_a_trial_that_stopped_early_as_an_error() -> None:
     ]
 
 
+def test_eyelink_closes_a_trial_without_a_status_as_completed() -> None:
+    tracker = EyeLinkTracker()
+    tracker._link = _FakeLink()
+    tracker.end_trial({"passage": "p1"})
+    tracker.end_trial()
+    assert tracker._link.messages == ["!V TRIAL_VAR passage p1", "TRIAL_RESULT 0", "TRIAL_RESULT 0"]
+
+
 def test_eyelink_refuses_a_trial_status_it_cannot_map() -> None:
     tracker = EyeLinkTracker()
     tracker._link = _FakeLink()
@@ -612,6 +645,8 @@ def test_drift_correct_reports_the_error_and_asks_again_after_escape() -> None:
     link.calibration_message = "drift 0.42 deg"
     assert tracker.drift_correct() == 0.42
     assert (tracker.last_drift_status, tracker.repeat_drift_check) == (0, False)
+    # A passed check leaves the calibration message as it was.
+    assert tracker.last_calibration_message == "recalibrated"
     assert link.calls == ["doDriftCorrect 960 540 1 1"] * 2
 
 
@@ -637,7 +672,9 @@ def test_start_recording_checks_that_the_eye_used_is_recorded(
 ) -> None:
     tracker, link = _linked_tracker(eye=eye)
     link.eyes = recorded  # eyeAvailable(): 0 left, 1 right, 2 both, -1 none
-    started = ["setOfflineMode", "startRecording", "beginRealTimeMode", "pumpDelay 100"]
+    started = [
+        "setOfflineMode", "startRecording", "beginRealTimeMode", "pumpDelay 100", "eyeAvailable"
+    ]
     if usable:
         tracker.start_recording()
         assert link.calls == started
