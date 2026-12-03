@@ -123,10 +123,24 @@ jobs:
             echo "::error::The wheel holds no py.typed, so type checkers would skip readsync."
             exit 1
           fi
-      - name: Run the sdist's tests against the installed wheel
+      - name: Install the wheel outside the checkout
         run: |
           python -m venv "$RUNNER_TEMP/wheel-env"
           "$RUNNER_TEMP/wheel-env/bin/python" -m pip install "$(ls dist/*.whl)[dev,webcam]"
+      # Once Zenodo is enabled, it archives a GitHub release as soon as the release
+      # is published, whatever the release workflow then finds. On a tag, this job
+      # therefore also runs that workflow's check of the tag, so that every check of
+      # a release can pass before the release is published.
+      - name: Check that the tag names the package version
+        if: github.ref_type == 'tag'
+        run: |
+          version="$("$RUNNER_TEMP/wheel-env/bin/python" -c 'import readsync; print(readsync.__version__)')"
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::The tag $GITHUB_REF_NAME does not match the package version $version."
+            exit 1
+          fi
+      - name: Run the sdist's tests against the installed wheel
+        run: |
           mkdir "$RUNNER_TEMP/sdist"
           tar -xzf dist/*.tar.gz -C "$RUNNER_TEMP/sdist" --strip-components=1
           cd "$RUNNER_TEMP/sdist"
