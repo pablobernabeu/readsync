@@ -1,6 +1,6 @@
 # Notes from A1: session, quality report and version
 
-Branch `impl/A1`. Files changed: `src/readsync/session.py`, `quality.py`, `__init__.py`, the new `src/readsync/_version.py`, the `[tool.hatch.version]` table of `pyproject.toml` (its path and the comment above it), `tests/test_session.py`, `tests/test_quality.py`, `tests/test_metadata.py` and one new test file, `tests/test_session_provenance.py`, named for this area as the shared rules allow. The suite has 237 tests, up from 184, and ruff and mypy pass.
+Branch `impl/A1`. Files changed: `src/readsync/session.py`, `quality.py`, `__init__.py`, the new `src/readsync/_version.py`, the `[tool.hatch.version]` table of `pyproject.toml` (its path and the comment above it), `tests/test_session.py`, `tests/test_quality.py`, `tests/test_metadata.py` and one new test file, `tests/test_session_provenance.py`, named for this area as the shared rules allow. The suite has 257 tests, up from 184, and ruff and mypy pass.
 
 Each section below gives the commits, the facts that the shared documentation must now state, the documented claims that have become false (file and line on the base commit) and a CHANGELOG line. CHANGELOG lines are marked **breaks scripts**, **alters recorded data** or **alters reported figures** where that applies. The report's figures are derived from the log, so a change marked **alters reported figures** leaves the recorded data as it was.
 
@@ -10,7 +10,7 @@ Each section below gives the commits, the facts that the shared documentation mu
 - No documented claim is false. `export.py:83` has the same `layout or FixedWidthLayout()` pattern, which is A2's.
 - CHANGELOG (defects): A marker sink that evaluates as false, such as a list subclass that holds no markers yet, was replaced by the in-memory sink, so it received no markers.
 
-## A marker sink without `send` (core 3, session part, commit d824c43)
+## A marker sink without `send` (core 3, session part, commits d824c43 and 6d9b47f)
 
 - `ReadingSession` raises `TypeError` when it is built with a marker sink that has no callable `send`, or with a sink class in place of an instance. Such a sink failed at the first marker, after calibration.
 - The check does not use `isinstance(sink, MarkerSink)`. That check accepts a class that was never instantiated, and from Python 3.12 it refuses a sink that provides `send` through `__getattr__`, such as a forwarding proxy (checked on Python 3.13).
@@ -23,14 +23,14 @@ Each section below gives the commits, the facts that the shared documentation mu
 - False claims: ARCHITECTURE.md:68 "the longest stretch without a sample" is now the longest stretch without a new sample, and the stale count should say that these samples do not count as received.
 - CHANGELOG (defects, **alters reported figures**): The quality report counted a sample that the EyeLink returned again, when no new one had arrived, as received, so a link that stopped mid-passage showed no loss.
 
-## A rate too low for the samples received (core 0, commit 882f0e8)
+## A rate too low for the samples received (core 0, commits 882f0e8, 13e8d6f, 80f8e82 and 0322c35)
 
 - `session_quality` and `log_quality` raise `ValueError` when `expected_rate_hz` is below the rate at which any passage received new samples. The allowance adds 2% to the rate and one sample. Because the loss is clamped at zero, a rate set too low used to report no loss whatever was lost. Heavy loss can still hide a rate that is too low, because the new samples then arrive below the true rate.
 - False or incomplete claims: ARCHITECTURE.md:68 should add that a rate below the one at which a passage received new samples is refused, because its loss would read as zero. README.md:62 is right for `HeadlessPresenter`, whose clock advances 60 frames a second by default, but on a screen the rate must be measured, or left out with an EyeLink (see the frames section below).
 - For C: `examples/run_session.py:68` passes `expected_rate_hz=60` whatever the display, which now raises on a faster display. `log_quality(log)` measures the loss of an EyeLink or `NullTracker` session against the frames polled.
 - CHANGELOG (behaviour changes, **breaks scripts**, **alters reported figures**): `session_quality` and `log_quality` refuse an `expected_rate_hz` that a passage's new samples exceed by more than 2% and one sample, which 0.1.0 reported as no loss.
 
-## Passages left open and logs of several sessions (core 8, commits 417df63 and 3999812)
+## Passages left open and logs of several sessions (core 8, commits 417df63, 3999812, 61e78c9 and 03e8290)
 
 - A passage still open when the next `passage_onset` arrives is reported as incomplete. It was dropped. The session never writes that order, but other producers of events can.
 - `session_quality` reported events that hold several `session_start` events under the last session's identifier, status and plan. It now raises `ValueError` at a second `session_start` when either session has an identifier or the two sessions have different participants. A session that crashed and its restart write separate logs, so each is reported on its own. A log written by readsync 0.1.0, which appended every session of a participant to one log without a session identifier, is still reported whole.
@@ -62,7 +62,7 @@ Each section below gives the commits, the facts that the shared documentation mu
 - For E: `tests/test_metadata.py` imports `packaging`, which pytest already requires. The `dev` extra could name it.
 - CHANGELOG: The version is defined in `src/readsync/_version.py`. Between releases, it ends in `.devN`, and `CITATION.cff` gives the last release.
 
-## Trials closed whatever happens (interface 2 and docs-vs-code 6, commit a43b86b)
+## Trials closed whatever happens (interface 2 and docs-vs-code 6, commits a43b86b, adfbf08 and f787d17)
 
 - Once `begin_trial` has run, the session calls `end_trial(variables)` whatever happens, so every trial that was opened is closed. `variables` always holds `passage`, `condition` and `status`. The status is `completed`, or `aborted` for an item that stopped early, on an error or at the experimenter's request. If `end_trial` itself raises while an item is stopping on an error, its error is raised with the first one as its context, as with the session's other closing steps. C's backend closes an aborted trial with `TRIAL_RESULT -1`. Before, an item that stopped early left a `TRIALID` without its `TRIAL_RESULT` in the data file.
 - False or incomplete claims: ARCHITECTURE.md:32 should add that an item that stops early still closes its trial, marked aborted. README.md:11 stays true.
@@ -75,7 +75,7 @@ Each section below gives the commits, the facts that the shared documentation mu
 - For B (optional): the stimulus loader could check that `pair` is a string or a number, the types that interface 2 allows.
 - CHANGELOG (**alters recorded data**, data file only): Each trial carries its passage, condition, pair, the target's interest-area number and its status as Data Viewer trial variables.
 
-## Stopping a session (interface 1, hardware 6 and usefulness 5, commit 029911a)
+## Stopping a session (interface 1, hardware 6 and usefulness 5, commits 029911a, 29e4ef8 and 6d3e072)
 
 - `readsync.SessionAborted`, a `RuntimeError`, is raised by a presenter when the experimenter stops the session, which C's `PsychoPyPresenter` does on its quit keys (Escape by default). The session then closes as after any other error. Recording stops if it was running, and the trial is closed as aborted. `session_end` is logged with the status `aborted` and the exception `SessionAborted`. The tracker and the presenter are closed, and the EyeLink's data file is received as the tracker closes. The exception is then raised again for the script.
 - `HeadlessPresenter(abort_after_s=...)` raises `SessionAborted` at the first frame, prompt or question that begins once its virtual clock reaches that time, so that a script's handling of a stopped session can be tested.
@@ -95,14 +95,14 @@ Each section below gives the commits, the facts that the shared documentation mu
 - Incomplete claim: CHANGELOG.md:7 says the EyeLink and PsychoPy backends report their settings. With C's `NullTracker.describe()`, D's `WebcamTracker.describe()` and this change, every bundled tracker and presenter does.
 - CHANGELOG (**alters recorded data**): A headless session records its presenter's settings, including the rate of its virtual clock.
 
-## Frames and dropped frames (interface 5, hardware 8 and usefulness 4, commit 89d63a1)
+## Frames and dropped frames (interface 5, hardware 8 and usefulness 4, commits 89d63a1, f8fdf36 and 315895a)
 
 - Each `passage_offset` gives the number of frames in the passage as `frames`. The session polls the tracker once per frame. Where the presenter has `dropped_frames()` and it returns a number, the event also gives `dropped_frames`, the frames dropped since `start_passage`, read at the passage's last frame. The session records the value as the presenter reports it. The `passage_offset` marker still carries the passage only.
 - False claim: ARCHITECTURE.md:54 lists only `passage` for `passage_onset` and `passage_offset`.
 - The refresh-rate measurement, `refresh_hz` and the example's rate (the rest of hardware 8) are C's.
 - CHANGELOG (**alters recorded data**): Each `passage_offset` records the number of frames in the passage and, where the presenter reports them, the frames it dropped, which adds the columns `frames` and `dropped_frames` to the event CSV.
 
-## Loss against the frames polled (interface 8 as revised and usefulness 4, commits fd64d42 and 7029642)
+## Loss against the frames polled (interface 8 as revised and usefulness 4, commits fd64d42, 7029642, d6af319 and 6304fdd)
 
 - Each passage's figures gain `n_frames` and `dropped_frames`, which are `None` where the log does not record them, as in older logs and for a passage whose offset never arrived. The existing fields keep their names and types. Their values change as the stale-sample section and the next bullet describe.
 - Without `expected_rate_hz`, a passage whose offset records its frames expects one new sample per frame, but only when the `tracker` entry of `session_start` gives the backend `eyelink` or `null`. `EyeLinkTracker.describe()` and C's `NullTracker.describe()` record these, and both trackers deliver samples at least as fast as a display refreshes. For any other backend, such as D's `webcam`, and for a log without a tracker entry, `sample_loss` is `None` unless a rate is given. Measured against the frames, a 30 Hz webcam on a 60 Hz display would show about half its samples lost when none were. A given rate still decides the expected samples, whatever the tracker. The session's loss, without a rate, covers the passages whose own loss used their frames, so it leaves out a passage whose offset never arrived. A log without frame counts still gives a report, with no loss figure unless a rate is given.
@@ -112,13 +112,19 @@ Each section below gives the commits, the facts that the shared documentation mu
 - For D: a webcam example that reports quality must pass the webcam's rate. `WebcamTracker.describe()` records the backend `webcam`, so without a rate the report gives no loss figure.
 - CHANGELOG (**alters reported figures**): The quality report gives each passage's frames and dropped frames. Without `expected_rate_hz`, it measures the loss of an EyeLink session against the frames polled. A session with any other tracker, and a log that records no frames, still need `expected_rate_hz` for a loss figure.
 
-## Provenance (interface 7, core 4, text-stimuli 7 and usefulness 6, commits 3db9862, 2c3e6ad and 42c52a2)
+## Provenance (interface 7, core 4, text-stimuli 7 and usefulness 6, commits 3db9862, 2c3e6ad, 42c52a2, 7d0976e, 8d9f816, 335dae3, 01518db and 5eb6143)
 
 - `session_start` records `software`, `started_utc`, `layout` and `passages_sha256`. `software` gives the package version as `readsync`, the Python version as `python` and the platform, from `platform.platform()`, as `platform`. The platform names the operating system and its release and, on Linux and macOS, the machine's architecture. On Linux it also names the C library and its version. It never names the computer or its user. `started_utc` is the time at which `session_start` was appended, as `%Y-%m-%dT%H:%M:%SZ` in UTC. `layout` is the fixed-width layout as a mapping, so `FixedWidthLayout(**event["layout"])` rebuilds it, and `passages_sha256` gives the SHA-256 digest of each passage's text in UTF-8, by passage id. All but `started_utc` are computed before the tracker connects, and a passage id given to two different texts raises `ValueError` there, before the participant is calibrated.
 - `readsync.SetupRecord` is a frozen record of the physical set-up, passed as `ReadingSession(setup=...)` and recorded as `setup`. Its fields are optional: `viewing_distance_m`, `screen_size_m` (width and height), `head_support` (at most 60 characters) and `lighting` (`dark`, `moderate` or `light`, the wording of item A8 of Dunn et al., 2024). Each length must be greater than 0 and less than 5 metres, so that a value typed in centimetres is refused, and a value outside the limits raises `ValueError`. The session refuses, with `TypeError`, a `setup` that is neither `None` nor a `SetupRecord`, because a mapping could carry free-form notes about a participant into the unencrypted CSV. The message names only the value's type, so such notes are not repeated in it.
 - A2 drops `started_utc` from the event CSV unless asked, and `interest_areas_to_csv(..., log=log)` checks the layout and the passage hashes against the log.
 - False or incomplete claims: ARCHITECTURE.md:51, the `session_start` row, lists `participant`, `session`, `planned`, `tracker` and `presenter` only. ARCHITECTURE.md:46 says a session refuses a log that already holds records, and could add passages in which one id is given to two texts. SECURITY.md:7 lists what the log holds. The log now also holds the set-up and the date and time of the session, which is an indirect identifier. README.md:94 (see the version section). The README quick start could show a `SetupRecord`.
 - CHANGELOG (new features, **alters recorded data**): `session_start` records the readsync version, the Python version, the platform, the start time in UTC, the layout and a SHA-256 digest of each passage's text. When a `SetupRecord` is given, it also records the physical set-up. These add the columns `software`, `layout`, `passages_sha256` and `setup` to the event CSV. The export leaves out the start time unless asked. (**breaks scripts**) A session refuses a passage id given to two different texts.
+
+## Docstring wording and the tests' trackers (review, commits 8448d85, 1d65908 and 8c18174)
+
+- The docstrings of the module, `SessionAborted`, `HeadlessPresenter`, `QualityReport` and the low-rate check state the same facts in shorter sentences. The `SessionAborted` docstring now says that recording stops if it was running, because the experimenter can also stop a session at a prompt or a question.
+- The session and quality tests no longer pass `rate_hz` to `NullTracker`, which C deprecates. No test needs a tracker's sampling rate.
+- No documentation or CHANGELOG change beyond the sections above.
 
 ## Findings rejected, deferred or left to others
 
@@ -128,4 +134,5 @@ Each section below gives the commits, the facts that the shared documentation mu
 - Usefulness 6: only the provenance part of interface 7 is done here. The reporting module, trigger codes and BIDS metadata are outside this round's brief.
 - Hardware 8: the refresh-rate measurement and the example's expected rate are C's.
 - For D (optional, from core 4's verifier): `examples/webcam_live_demo.py:347` writes its own `session_start`, which holds none of the fields above.
+- The review's proposal to mark the core 2 CHANGELOG line **alters recorded data**: not applied, as its verifier advised. No bundled marker sink or layout evaluates as false, so no recording made with them changes.
 - Core 2 and core 11: the `export.py` default and the storage tests are A2's, and so is the note on the logged layout that text-stimuli 7's verifier proposed for the `interest_area_rows` docstring.
