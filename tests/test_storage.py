@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -129,33 +130,36 @@ def test_an_unterminated_last_record_survives_the_next_append(tmp_path: Path) ->
     assert EventLog(log.path, key=key).head == reopened.head
 
 
-def test_a_record_after_a_failed_write_starts_on_a_new_line(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from typing import Any
-
-    key = new_data_key()
-    log = EventLog(tmp_path / "s.log", key=key)
-    log.append({"type": "a"})
+def _fail_writes(monkeypatch: pytest.MonkeyPatch, *, keep: float, error: BaseException) -> None:
+    """Make each write to a file opened through ``Path.open`` store the share
+    ``keep`` of its data and then raise ``error``."""
     real_open = Path.open
 
-    class _TornFile:
-        """Writes half of the line it is given, then fails as a full disk would."""
-
+    class _FailingFile:
         def __init__(self, fh: Any) -> None:
             self._fh = fh
 
-        def __enter__(self) -> _TornFile:
+        def __enter__(self) -> _FailingFile:
             return self
 
         def __exit__(self, *exc_info: object) -> None:
-            self._fh.close()
+            self._fh.close()  # flushes what was written
 
         def write(self, data: bytes) -> int:
-            self._fh.write(data[: len(data) // 2])
-            raise OSError("No space left on device")
+            self._fh.write(data[: int(len(data) * keep)])
+            raise error
 
-    monkeypatch.setattr(Path, "open", lambda self, *a, **k: _TornFile(real_open(self, *a, **k)))
+    monkeypatch.setattr(Path, "open", lambda self, *a, **k: _FailingFile(real_open(self, *a, **k)))
+
+
+def test_a_record_after_a_failed_write_starts_on_a_new_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    key = new_data_key()
+    log = EventLog(tmp_path / "s.log", key=key)
+    log.append({"type": "a"})
+    # Half of the line reaches the file before the disk is full.
+    _fail_writes(monkeypatch, keep=0.5, error=OSError("No space left on device"))
     with pytest.raises(OSError):
         log.append({"type": "b"})
     monkeypatch.undo()
@@ -165,6 +169,22 @@ def test_a_record_after_a_failed_write_starts_on_a_new_line(
     # Removing that line repairs the log, because the torn record never joined the chain.
     log.path.write_bytes(b"\n".join([lines[0], lines[2]]) + b"\n")
     assert [e["type"] for e in EventLog(log.path, key=key).events()] == ["a", "c"]
+
+
+def test_a_record_written_in_full_before_an_interrupt_stays_in_the_chain(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    key = new_data_key()
+    log = EventLog(tmp_path / "s.log", key=key)
+    log.append({"type": "a"})
+    # Python raises a pending KeyboardInterrupt as soon as the write call
+    # returns, and closing the file then flushes the whole line.
+    _fail_writes(monkeypatch, keep=1.0, error=KeyboardInterrupt())
+    with pytest.raises(KeyboardInterrupt):
+        log.append({"type": "b"})
+    monkeypatch.undo()
+    log.append({"type": "session_end"})  # as the session does when it stops
+    assert [e["type"] for e in EventLog(log.path, key=key).events()] == ["a", "b", "session_end"]
 
 
 def test_a_record_spliced_in_from_another_log_breaks_the_chain(tmp_path: Path) -> None:

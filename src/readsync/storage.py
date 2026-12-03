@@ -103,18 +103,23 @@ class EventLog:
         record = {"seq": self._seq, "prev": self._last_hash, "event": dict(event)}
         payload = json.dumps(record, sort_keys=True, separators=(",", ":")).encode("utf-8")
         token = encrypt(payload, self._key)
-        prefix = b"\n" if self._needs_newline else b""
+        line = (b"\n" if self._needs_newline else b"") + token + b"\n"
+        chained = _chain_hash(self._last_hash, payload)
+        start = self.path.stat().st_size if self.path.exists() else 0
         try:
             with self.path.open("ab") as fh:
-                fh.write(prefix + token + b"\n")
+                fh.write(line)
         except BaseException:
-            # Part of the line may have reached the file, so the next record
-            # starts a new line.
-            self._needs_newline = True
+            # An interrupt such as KeyboardInterrupt can arrive once the whole
+            # line has reached the file, and the record then belongs to the
+            # chain. Otherwise part of the line may be there, so the next
+            # record starts a new line.
+            if self.path.exists() and self.path.stat().st_size == start + len(line):
+                self._last_hash, self._seq, self._needs_newline = chained, self._seq + 1, False
+            else:
+                self._needs_newline = True
             raise
-        self._needs_newline = False
-        self._last_hash = _chain_hash(self._last_hash, payload)
-        self._seq += 1
+        self._last_hash, self._seq, self._needs_newline = chained, self._seq + 1, False
 
     def _iter_records(self) -> Iterator[dict[str, Any]]:
         with self.path.open("rb") as fh:
