@@ -80,7 +80,38 @@ class GazeSample:
 
 @runtime_checkable
 class Tracker(Protocol):
-    """The minimal interface the session needs from an eye-tracker."""
+    """The minimal interface the session needs from an eye-tracker.
+
+    ``connect`` and ``calibrate`` run once, before the first passage. ``close``
+    runs once at the end, even after an error, and may follow a ``connect``
+    that raised or was never reached, so it must cope with a connection that
+    never opened. ``start_recording`` and ``stop_recording`` bracket each
+    passage. ``stop_recording`` runs even when the passage fails, but not when
+    ``start_recording`` raises, so a ``start_recording`` that raises must first
+    stop any recording it began. While a passage is shown, ``poll(t)`` is
+    called once per display frame with the session time ``t``. It returns the
+    newest sample, or ``None`` when there is none, and may return the same
+    sample on consecutive frames, which the quality report counts as stale. A
+    sample's ``t`` is on the tracker's own clock, or is the ``t`` passed in for
+    a tracker without one (see :class:`GazeSample`).
+
+    Further members are optional and looked up at run time, outside this
+    protocol. ``screen_size`` is the ``(width, height)`` pixel frame of the
+    gaze, and the session refuses a presenter window of another size.
+    ``describe()`` returns the settings recorded with ``session_start``.
+    ``begin_trial(trial_id, areas)`` opens each passage's trial before its
+    drift check. ``end_trial(variables)`` closes it after the questions, or at
+    once when the session stops during the trial. ``variables`` holds the
+    trial's ``passage``, ``condition`` and ``status``, which is ``completed``
+    or ``aborted``, and may hold more trial variables. ``drift_correct()`` runs
+    before each passage, while the tracker is idle, and returns the measured
+    error, or ``None`` when the check was aborted or escalated to a
+    recalibration. ``last_drift_status`` is the check's status code, non-zero
+    in those cases. While ``repeat_drift_check`` is true after a check, the
+    session runs the check again. ``last_calibration_message`` is logged after
+    ``calibrate``, and again after a drift check that was escalated or changed
+    it.
+    """
 
     def connect(self) -> None: ...
     def calibrate(self) -> None: ...
@@ -157,9 +188,9 @@ def _validate_edf_name(name: str) -> str:
 
     pylink's ``openDataFile`` documents an MS-DOS style name: at most eight
     characters, using only ASCII letters, digits and the underscore, and the
-    EyeLink library refuses an underscore in first place. Checking this before a
-    session starts gives a clear error rather than a failure on the Host PC. An
-    optional ``.edf`` suffix is accepted and normalised.
+    EyeLink library refuses an underscore as the first character. Checking this
+    before a session starts turns a failure on the Host PC into a clear error.
+    An optional ``.edf`` suffix is accepted and normalised.
     """
     stem = name[:-4] if name.lower().endswith(".edf") else name
     if not _EDF_STEM.fullmatch(stem):
@@ -219,25 +250,26 @@ class EyeLinkTracker:
     """Backend for SR Research EyeLink trackers over pylink.
 
     It follows the documented pylink call sequence for configuration,
-    calibration, link sampling and the data-file transfer. A whole session runs
-    in pylink's dummy mode, which skips calibration and the drift check as SR
-    Research's examples do, and a test runs one where pylink is installed.
-    Calibration, the drift check and recording with a tracker have not yet been
-    validated. The pure helpers are tested without pylink.
+    calibration, link sampling and the data-file transfer. Its calls are tested
+    against stand-ins for pylink. Where pylink is installed, a test also runs a
+    whole session in pylink's dummy mode. Dummy mode skips calibration and the
+    drift check, as SR Research's examples do, so calibration, the drift check
+    and recording with a tracker have not yet been validated.
 
     pylink is imported lazily in :meth:`connect`, so importing this module never
     requires the SDK. The Host PC is reached over a dedicated Ethernet link at
-    ``address`` through pylink's own transport rather than through Python sockets,
-    so an active ``NetworkGuard`` does not block it. That link carries only local
-    hardware traffic.
+    ``address`` through pylink's own transport, which does not use Python's
+    sockets, so an active ``NetworkGuard`` does not block it. That link carries
+    only local hardware traffic.
 
-    The session runs each passage as one trial. :meth:`begin_trial` writes the
-    passage's interest-area set beside the local copy of the EDF file, named
-    after that file and the trial's position in the session, and sends
-    the ``TRIALID`` and ``!V IAREA FILE`` messages, and :meth:`end_trial` sends
-    the trial variables and ``TRIAL_RESULT``, so EyeLink Data Viewer segments the
+    The session runs each passage as one trial, and recording covers the
+    passage only. :meth:`begin_trial` writes the passage's interest-area set
+    beside the local copy of the EDF file, naming it after that file and the
+    trial's position in the session. It then sends the ``TRIALID`` and
+    ``!V IAREA FILE`` messages. :meth:`end_trial` sends the trial variables and
+    ``TRIAL_RESULT``. With these messages, EyeLink Data Viewer splits the
     recording by passage and loads the session's word boxes (see
-    :mod:`readsync.dataviewer`). Recording runs during each passage only.
+    :mod:`readsync.dataviewer`).
 
     Parameters
     ----------
@@ -266,14 +298,21 @@ class EyeLinkTracker:
         contain no whitespace and have at most 105 characters before its
         extension.
     graphics:
-        A ready-made calibration graphics environment. When neither this nor
-        ``graphics_factory`` is given, pylink's built-in graphics are used.
+        A ready-made calibration graphics environment. Without either this or
+        ``graphics_factory``, pylink's built-in SDL graphics are used. They need
+        SDL2 libraries that pylink's wheels do not include, which the EyeLink
+        Developers Kit installs, and they draw in a full-screen window of their
+        own that stays open until :meth:`close`.
     graphics_factory:
         Called with the connected pylink ``EyeLink`` object to build the
         calibration graphics, because SR Research's PsychoPy graphics class needs
-        that object. To calibrate in the experiment's own window, pass
-        ``lambda link: EyeLinkCoreGraphicsPsychoPy(link, presenter.window)``,
-        with the class from SR Research's PsychoPy examples.
+        that object. To calibrate in the experiment's own window, as SR
+        Research's PsychoPy examples do, install the
+        ``psychopy-eyelink-coregraphics`` package, which SR Research publishes
+        on PyPI, and pass
+        ``lambda link: EyeLinkCoreGraphicsPsychoPy(link, presenter.window)``.
+        On a Mac with a Retina display, the factory should also call the
+        object's ``fixMacRetinaDisplay()``, as those examples do.
     dummy:
         Connect in pylink's dummy mode, which simulates a tracker, to test an
         experiment without hardware. Calibration and the drift checks are
@@ -545,7 +584,7 @@ class EyeLinkTracker:
             gaze_x, gaze_y, float(sample.getTime()), missing=self._missing
         )
 
-    def send_message(self, text: str) -> None:  # pragma: no cover - requires the host
+    def send_message(self, text: str) -> None:
         """Write a timestamped message into the data file for synchronisation.
 
         The Host PC stamps the message in the same clock as the gaze samples, so a

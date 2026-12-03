@@ -1,10 +1,9 @@
 """Tests for the tracker backends.
 
-The EyeLink device path cannot run without hardware, so it is marked as not
-covered in the source and exercised in the lab. What is tested here is the pure
-logic the device path depends on: the data-file name check and the conversion of
-raw sample components to a :class:`GazeSample`, plus the lazy-import behaviour and
-the marker routing, none of which need a device.
+Most of the EyeLink backend runs here against stand-ins for pylink and its link,
+which record the calls made and reply as a tracker would. Where pylink is
+installed, one test runs a whole session in pylink's dummy mode. Calibration, the
+drift check and recording with a tracker can only be checked in the lab.
 """
 
 from __future__ import annotations
