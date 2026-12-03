@@ -57,7 +57,7 @@ from datetime import datetime, timezone
 from typing import Literal, Protocol, runtime_checkable
 
 from ._version import __version__
-from .markers import Marker, MarkerSink, NullMarkerSink
+from .markers import Marker, MarkerSink, NullMarkerSink, _check_sink
 from .security import NetworkGuard
 from .stimuli import Question, StimulusItem
 from .storage import EventLog
@@ -333,15 +333,8 @@ class ReadingSession:
         self.log = log
         self.marker_sink = marker_sink if marker_sink is not None else NullMarkerSink()
         # Checked here, so that a wrong sink fails before the participant is
-        # calibrated and not at the first marker. An isinstance check against
-        # MarkerSink would accept a sink class that was never instantiated, and
-        # from Python 3.12 it refuses sinks that provide send through __getattr__.
-        if isinstance(self.marker_sink, type) or not callable(
-            getattr(self.marker_sink, "send", None)
-        ):
-            raise TypeError(
-                f"marker_sink must be a marker sink with a send method, got {self.marker_sink!r}"
-            )
+        # calibrated and not at the first marker.
+        _check_sink(self.marker_sink, "marker_sink")
         self.layout = layout if layout is not None else FixedWidthLayout()
         # A mapping could carry free-form notes about a participant into the
         # unencrypted CSV export, so only the closed record is accepted.

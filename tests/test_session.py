@@ -821,11 +821,20 @@ def test_a_marker_sink_without_send_is_refused_before_the_tracker_connects(
     class _Misconfigured:
         send = "lsl"
 
+    class _Port:
+        """A sink used as a class, as a module for a parallel port might be."""
+
+        @staticmethod
+        def send(marker: Marker) -> None:
+            pass
+
     # A name, a sink class that was never instantiated and a sink whose send cannot be called.
     for wrong in ("eeg", NullMarkerSink, _Misconfigured()):
         with pytest.raises(TypeError, match="send"):
             session(wrong)
     session(_Forwarding(NullMarkerSink()))
+    # The session accepts what MultiMarkerSink accepts.
+    session(_Port)
 
 
 def test_each_event_csv_column_holds_one_kind_of_value(tmp_path: Path) -> None:
