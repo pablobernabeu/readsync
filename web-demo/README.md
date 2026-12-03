@@ -24,7 +24,7 @@ Gaze is estimated once per new video frame in browsers that offer `requestVideoF
 
 ## Limits
 
-Webcam gaze is much coarser and noisier than infrared eye-tracking, and the demo's accuracy has not been measured against a reference tracker. Word-level reading measures need a research-grade eye-tracker.
+Webcam gaze is coarser and noisier than infrared eye-tracking, and the demo's accuracy has not been measured against a reference tracker. At ordinary print sizes, word-level reading measures need a research-grade eye-tracker. A webcam study that recovered word-frequency effects used very large print (Serrano-Carot et al., 2026, cited in the main README).
 
 ## Run it locally
 
