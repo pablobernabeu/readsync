@@ -16,9 +16,11 @@ import re
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+import readsync.webcam.tracker as tracker_module
 from readsync.security import new_data_key
 from readsync.session import HeadlessPresenter, ReadingSession
 from readsync.storage import EventLog
@@ -246,6 +248,23 @@ def test_connect_says_what_to_check_when_the_camera_gives_no_frame() -> None:
     assert "frame_timeout" not in message
 
 
+def test_connect_waits_frame_timeout_seconds_for_a_frame(monkeypatch: pytest.MonkeyPatch) -> None:
+    clock = [100.0]
+
+    def sleep(seconds: float) -> None:
+        clock[0] += seconds
+
+    # A clock that moves only while connect() sleeps, so the wait is measured exactly.
+    fake_time = SimpleNamespace(monotonic=lambda: clock[0], sleep=sleep)
+    monkeypatch.setattr(tracker_module, "time", fake_time)
+    tracker = WebcamTracker(
+        estimator=ScriptedEstimator(None), camera=SilentCamera(), frame_timeout=2.0
+    )
+    with pytest.raises(RuntimeError, match="no frame within 2 s"):
+        tracker.connect()
+    assert clock[0] - 100.0 == pytest.approx(2.0, abs=0.011)
+
+
 def test_connect_waits_for_a_camera_that_is_warming_up() -> None:
     tracker = WebcamTracker(
         estimator=ScriptedEstimator(None), camera=WarmingCamera(0.05), frame_timeout=1.0
@@ -275,6 +294,13 @@ def test_connect_prepares_the_estimator_once() -> None:
 def test_connect_passes_on_an_error_from_preparing_the_estimator() -> None:
     estimator = PreparedEstimator(RuntimeError("FaceLandmarker model not found"))
     tracker = WebcamTracker(estimator=estimator, camera=ScriptedCamera())
+    with pytest.raises(RuntimeError, match="model not found"):
+        tracker.connect()
+
+
+def test_connect_prepares_the_estimator_before_waiting_for_the_camera() -> None:
+    estimator = PreparedEstimator(RuntimeError("FaceLandmarker model not found"))
+    tracker = WebcamTracker(estimator=estimator, camera=SilentCamera(), frame_timeout=0.05)
     with pytest.raises(RuntimeError, match="model not found"):
         tracker.connect()
 
@@ -825,6 +851,28 @@ def test_prepare_skips_the_hash_check_when_none_is_expected(
     model.write_bytes(b"another build")
     loaded = _record_loads(monkeypatch)
     MediaPipeIrisEstimator(model_path=str(model), expected_sha256=None).prepare()
+    assert loaded == [model]
+
+
+def test_a_model_first_loaded_at_a_frame_is_checked_too(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Without prepare(), the model is loaded when the first frame is processed.
+    model = tmp_path / "face_landmarker.task"
+    model.write_bytes(b"a damaged download")
+    loaded = _record_loads(monkeypatch)
+    with pytest.raises(RuntimeError, match=f"{FACE_LANDMARKER_SHA256} was expected"):
+        MediaPipeIrisEstimator(model_path=str(model)).signals(object())
+    assert loaded == []
+
+
+def test_the_model_is_loaded_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    model = tmp_path / "another_build.task"
+    model.write_bytes(b"another build")
+    loaded = _record_loads(monkeypatch)
+    estimator = MediaPipeIrisEstimator(model_path=str(model), expected_sha256=None)
+    estimator.prepare()
+    estimator.prepare()
     assert loaded == [model]
 
 
