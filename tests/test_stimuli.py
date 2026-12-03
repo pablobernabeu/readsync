@@ -600,6 +600,29 @@ def test_an_unknown_set_name_is_refused_with_the_names_of_the_bundled_sets() -> 
         load_bundled_set("controlled_freq_en.json")
 
 
+# Only the names in BUNDLED_SETS are accepted, so a name that differs in case,
+# or that leads to another file, is refused on every file system.
+@pytest.mark.parametrize(
+    "name",
+    [
+        "NATURALISTIC_EN",
+        "Naturalistic_en",
+        "../stimulus_sets/naturalistic_en",
+        "./naturalistic_en",
+        "naturalistic_en_v2",
+    ],
+)
+def test_a_name_outside_bundled_sets_is_refused(name: str) -> None:
+    with pytest.raises(ValueError, match=f"^unknown stimulus set {re.escape(repr(name))}: "):
+        load_bundled_set(name)
+
+
+def test_the_path_of_a_file_outside_the_package_is_refused(tmp_path: Path) -> None:
+    (tmp_path / "mine.json").write_text('[{"id": "x1", "text": "mine"}]', encoding="utf-8")
+    with pytest.raises(ValueError, match="^unknown stimulus set "):
+        load_bundled_set(str(tmp_path / "mine"))
+
+
 def test_a_bundled_set_loads_from_a_package_in_a_zip_archive(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
