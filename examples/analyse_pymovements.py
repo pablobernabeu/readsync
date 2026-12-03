@@ -83,8 +83,8 @@ def reading_measures(
     eye:
         The eye whose fixations are used, ``"left"`` or ``"right"``. A
         binocular recording holds the fixations of both eyes, so it needs one
-        named. A monocular recording uses the eye recorded, which ``eye``, if
-        given, must name.
+        named. A monocular recording uses the eye recorded. If ``eye`` is
+        given, it must name that eye.
     spaces:
         How a fixation on the space between two words is counted. With
         ``"none"``, the default, the boxes are readsync's own, with which the
@@ -92,9 +92,9 @@ def reading_measures(
         pymovements leaves a fixation there out of the reading sequence. With
         ``"split"``, consecutive boxes on a line are widened to meet in the
         middle of the space between them, as Eyekit's ``autopad`` divides it,
-        so a fixation on a space counts for the nearer word. Unlike Eyekit's,
-        the first word of a line keeps its left edge and the last word its
-        right edge, so a fixation beyond either end of a line still belongs to
+        so a fixation on a space counts for the nearer word. Unlike Eyekit's
+        ``autopad``, ``"split"`` leaves the outer edges of each line where
+        they are, so a fixation beyond either end of a line still belongs to
         no word.
 
     Returns
@@ -164,9 +164,10 @@ def reading_measures(
 
     # pymovements 0.28 places an event at the mean of the first two components
     # of a sample column, which in a binocular recording are the left eye's. It
-    # also joins the result to the events by onset and offset alone, so two
-    # eyes' fixations with the same times would each be doubled. The chosen
-    # eye's fixations are therefore placed on their own, with its components.
+    # also joins the result to the events by name, onset and offset, without the
+    # eye, so two eyes' fixations with the same times would each be doubled. The
+    # chosen eye's fixations are therefore placed on their own, with its
+    # components.
     first = 2 if gaze.n_components == 4 and eye == "right" else 0
     gaze.samples = gaze.samples.with_columns(
         pl.col("pixel").list.slice(first, 2).alias("eye_pixel")
@@ -244,7 +245,7 @@ def _trials(messages: pl.DataFrame) -> pl.DataFrame:
         elif match := _TRIALID.match(content):
             if opened is not None:
                 raise ValueError(
-                    f"the trial of passage {opened[0]} that opened at {opened[1]:.0f} ms is not "
+                    f"the trial of passage {opened[0]!r} that opened at {opened[1]:.0f} ms is not "
                     f"closed by a TRIAL_RESULT before the next TRIALID, at {time:.0f} ms"
                 )
             opened = (match[1], time)
@@ -275,7 +276,7 @@ def _trials(messages: pl.DataFrame) -> pl.DataFrame:
         # early, so only a crash or a lost link leaves a trial open. The trials
         # before it are complete, but its own end is unknown.
         cut = (
-            f"the trial of passage {opened[0]} that opened at {opened[1]:.0f} ms has no "
+            f"the trial of passage {opened[0]!r} that opened at {opened[1]:.0f} ms has no "
             "TRIAL_RESULT, so the recording was cut off inside it"
         )
         if not rows:
@@ -343,7 +344,8 @@ def _interest_areas(path: str | Path, trials: pl.DataFrame) -> pl.DataFrame:
     missing = [column for column in _CSV_COLUMNS if column not in table.columns]
     if missing:
         raise ValueError(
-            f"{path} lacks the column(s) {', '.join(missing)} of readsync's interest-area CSV"
+            f"{path} lacks the column(s) {', '.join(map(repr, missing))}, which readsync's "
+            "interest-area CSV has"
         )
     numbers = ["word", "line", "x1", "y1", "x2", "y2"]
     table = table.with_columns(pl.col(numbers).cast(pl.Int64, strict=False))
@@ -358,10 +360,10 @@ def _interest_areas(path: str | Path, trials: pl.DataFrame) -> pl.DataFrame:
     repeated = table.filter(pl.struct("passage", "word").is_duplicated())
     if repeated.height:
         passage, word = repeated.row(0)[:2]
-        raise ValueError(f"{path} gives word {word} of passage {passage} two different boxes")
+        raise ValueError(f"{path} gives word {word} of passage {passage!r} two different boxes")
     absent = sorted(set(trials["passage"].to_list()) - set(table["passage"].to_list()))
     if absent:
-        raise ValueError(f"{path} holds no words of passage(s) {', '.join(absent)}")
+        raise ValueError(f"{path} holds no words of the passage(s) {', '.join(map(repr, absent))}")
     return table
 
 
@@ -407,7 +409,7 @@ def main(argv: list[str] | None = None) -> None:
     except ValueError as exc:
         parser.error(str(exc))
     measures.write_csv(args.out)
-    print(f"wrote the measures of {measures.height} words to {args.out}")
+    print(f"wrote {measures.height} rows, one for each word of each trial, to {args.out}")
 
 
 if __name__ == "__main__":

@@ -472,7 +472,7 @@ def _split_locate(areas: list[InterestArea], x: float, y: float) -> InterestArea
 
 
 def _expected(trial: int, shift: float, spaces: str) -> dict[int, dict[str, object]]:
-    """pymovements' measures for each word of a trial, worked out from the plan by hand.
+    """pymovements' measures for each word of a trial, worked out from the plan without pymovements.
 
     ``shift`` moves the planned gaze sideways, as the left eye's is. With ``spaces="none"``,
     each fixation is placed with readsync's own ``locate``, as the session placed gaze. A
@@ -803,15 +803,15 @@ def _without_lines(rows: list[dict[str, str]]) -> None:
 @pytest.mark.parametrize(
     ("edit", "error"),
     [
-        (_without_rain, "holds no words of passage(s) 00"),
-        (_second_box_wider, "gives word 13 of passage 01 two different boxes"),
+        (_without_rain, "holds no words of the passage(s) '00'"),
+        (_second_box_wider, "gives word 13 of passage '01' two different boxes"),
         (
             _without_a_left_edge,
             "has empty cells, or cells that are not whole numbers where readsync writes one, in "
             "the column(s) 'x1'",
         ),
         (_half_a_pixel_higher, "in the column(s) 'y1'"),
-        (_without_lines, "lacks the column(s) line of readsync's interest-area CSV"),
+        (_without_lines, "lacks the column(s) 'line', which readsync's interest-area CSV has"),
     ],
     ids=["passage missing", "two boxes for a word", "empty cell", "fraction", "column missing"],
 )
@@ -846,7 +846,9 @@ def test_command_line_writes_the_measures(
         rows = list(csv.DictReader(handle))
     assert len(rows) == 2 * len(DOCTOR.words) + len(RAIN.words)
     assert rows[0]["LP"] == "1"  # the left eye's
-    assert capsys.readouterr().out == f"wrote the measures of {len(rows)} words to {out}\n"
+    assert capsys.readouterr().out == (
+        f"wrote {len(rows)} rows, one for each word of each trial, to {out}\n"
+    )
 
 
 def test_command_line_reports_a_refusal_as_a_usage_error(
