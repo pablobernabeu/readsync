@@ -168,8 +168,10 @@ def test_interest_areas_refuse_a_layout_or_passage_that_differs_from_the_log(
     with pytest.raises(ValueError, match="char_width 12 given, 10 logged"):
         interest_areas_to_csv([passage], tmp_path / "ia.csv", wider, log=log)
     assert not (tmp_path / "ia.csv").exists()  # a refused export writes nothing
-    with pytest.raises(ValueError, match="text of passage 'p1'"):
-        interest_area_rows([Passage(id="p1", text="The dog")], log=log)  # edited since
+    edited = Passage(id="p1", text="The dog")
+    for layout in (None, FixedWidthLayout(char_width=10)):  # logged or given
+        with pytest.raises(ValueError, match="text of passage 'p1'"):
+            interest_area_rows([edited], layout, log=log)
     with pytest.raises(ValueError, match="'p2' is not among"):
         interest_area_rows([Passage(id="p2", text="The cat")], log=log)
 
@@ -183,14 +185,63 @@ def test_interest_areas_refuse_a_log_that_records_no_usable_layout(tmp_path: Pat
     with pytest.raises(ValueError, match="does not record the session's layout"):
         interest_area_rows([passage], log=older)
     unstarted = EventLog(tmp_path / "unstarted.log", key=new_data_key())
-    unstarted.append({"type": "calibration", "detail": "GOOD"})  # stopped during calibration
+    unstarted.append({"type": "calibration", "detail": "GOOD"})  # stopped after calibration
     with pytest.raises(ValueError, match="no session_start"):
         interest_area_rows([passage], log=unstarted)
     partial = EventLog(tmp_path / "partial.log", key=new_data_key())
     partial.append({"type": "session_start", "layout": {"char_width": 10}, "passages_sha256": {}})
     with pytest.raises(ValueError, match="do not match FixedWidthLayout"):
         interest_area_rows([passage], log=partial)
+    newer = EventLog(tmp_path / "newer.log", key=new_data_key())
+    extra = {**dataclasses.asdict(FixedWidthLayout()), "font": "Consolas"}  # from a later version
+    newer.append({"type": "session_start", "layout": extra, "passages_sha256": {}})
+    with pytest.raises(ValueError, match="do not match FixedWidthLayout"):
+        interest_area_rows([passage], log=newer)
+    unhashed = EventLog(tmp_path / "unhashed.log", key=new_data_key())
+    unhashed.append({"type": "session_start", "layout": dataclasses.asdict(FixedWidthLayout())})
+    with pytest.raises(ValueError, match="'p1' is not among"):
+        interest_area_rows([passage], log=unhashed)
     twice = _session_log(tmp_path / "twice.log", FixedWidthLayout(), [passage])
     twice.append(twice.events()[0])
     with pytest.raises(ValueError, match="2 session_start events"):
         interest_area_rows([passage], log=twice)
+
+
+def test_every_item_is_checked_whatever_its_kind_and_with_a_layout(tmp_path: Path) -> None:
+    from readsync.export import interest_area_rows
+    from readsync.stimuli import StimulusItem
+
+    layout = FixedWidthLayout(char_width=10)
+    shown = [Passage(id="p1", text="The cat"), Passage(id="p2", text="A dog ran")]
+    log = _session_log(tmp_path / "s.log", layout, shown)
+    edited = [
+        StimulusItem(passage=shown[0]),
+        StimulusItem(passage=Passage(id="p2", text="A dog sat")),
+    ]
+    with pytest.raises(ValueError, match="text of passage 'p2'"):
+        interest_area_rows(edited, layout, log=log)
+
+
+def test_a_log_that_evaluates_as_false_is_still_checked(tmp_path: Path) -> None:
+    from readsync.export import interest_area_rows
+
+    # A log with no records has a length of 0, so it evaluates as false.
+    path = tmp_path / "empty.log"
+    path.touch()
+    log = EventLog(path, key=new_data_key())
+    with pytest.raises(ValueError, match="no session_start"):
+        interest_area_rows([Passage(id="p1", text="The cat")], log=log)
+
+
+def test_interest_areas_refuse_a_log_that_fails_verification(tmp_path: Path) -> None:
+    from readsync.export import interest_area_rows
+
+    passage = Passage(id="p1", text="The cat")
+    log = _session_log(tmp_path / "s.log", FixedWidthLayout(), [passage])
+    log.append({"type": "gaze"})
+    log.append({"type": "session_end"})
+    lines = log.path.read_bytes().splitlines()
+    # Two records swapped after the log was opened break the chain.
+    log.path.write_bytes(b"\n".join([lines[0], lines[2], lines[1]]) + b"\n")
+    with pytest.raises(IntegrityError):
+        interest_area_rows([passage], log=log)
