@@ -261,6 +261,27 @@ def test_frame_jitter_at_the_right_rate_is_not_refused() -> None:
     assert session_quality(events, expected_rate_hz=60).sample_loss == 0.0
 
 
+def _passage_at(rate_hz: float, seconds: float) -> list[dict[str, object]]:
+    """A passage whose every frame, at ``rate_hz``, brought a new sample."""
+    times = [i / rate_hz for i in range(round(seconds * rate_hz) + 1)]
+    return [
+        {"type": "passage_onset", "t": 0.0, "passage": "p1"},
+        *[
+            {"type": "gaze", "t": t, "tracker_t": t, "x": 1.0, "y": 1.0, "valid": True}
+            for t in times
+        ],
+        {"type": "passage_offset", "t": times[-1], "passage": "p1"},
+    ]
+
+
+def test_a_display_running_slightly_fast_is_not_refused_over_a_long_passage() -> None:
+    # A minute at 60.3 Hz, half a per cent above the nominal 60 Hz.
+    assert session_quality(_passage_at(60.3, 60.0), expected_rate_hz=60).sample_loss == 0.0
+    # A display 5% faster than the rate given is beyond the allowance.
+    with pytest.raises(ValueError, match="expected_rate_hz=60"):
+        session_quality(_passage_at(63.0, 60.0), expected_rate_hz=60)
+
+
 def test_a_passage_left_open_by_the_next_onset_is_reported_incomplete() -> None:
     events = [
         {"type": "passage_onset", "t": 0.0, "passage": "p1"},
