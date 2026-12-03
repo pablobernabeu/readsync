@@ -77,6 +77,25 @@ def new_data_key() -> bytes:
     return Fernet.generate_key()
 
 
+def _check_data_key(key: bytes) -> None:
+    """Raise ``ValueError`` unless Fernet accepts ``key``.
+
+    :class:`readsync.storage.EventLog` calls this when it is opened, so a key
+    that Fernet cannot use fails before a session connects the tracker. The check
+    is left to Fernet itself, because the keys it accepts differ between
+    versions of cryptography: version 42 accepts a key followed by a newline,
+    and version 51 refuses it. A key of the wrong type, such as ``None``, still
+    raises Fernet's ``TypeError``.
+    """
+    try:
+        Fernet(key)
+    except ValueError as exc:
+        raise ValueError(
+            "the data key is not a key from new_data_key(). A key read from a file "
+            "may end in a newline, which has to be removed."
+        ) from exc
+
+
 def encrypt(data: bytes, key: bytes) -> bytes:
     """Encrypt ``data`` with authenticated encryption and return the token."""
     return Fernet(key).encrypt(data)

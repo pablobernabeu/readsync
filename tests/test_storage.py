@@ -94,3 +94,24 @@ def test_recover_events_reports_a_clean_log_and_the_head_counts_records(tmp_path
     count, chain = log.head
     assert count == 2 and len(chain) == 64
     assert EventLog(log.path, key=key).head == log.head
+
+
+def test_a_key_that_fernet_cannot_use_is_refused_when_the_log_is_opened(tmp_path: Path) -> None:
+    path = tmp_path / "logs" / "s.log"
+    # Raw random bytes, as os.urandom(32) gives, are not a Fernet key.
+    with pytest.raises(ValueError, match="new_data_key"):
+        EventLog(path, key=bytes(range(32)))
+    # None stands for a key that was never loaded.
+    with pytest.raises(TypeError):
+        EventLog(path, key=None)  # type: ignore[arg-type]
+    assert not path.parent.exists()  # refused before anything was created
+
+
+def test_recovery_reports_a_key_that_fernet_cannot_use(tmp_path: Path) -> None:
+    from readsync.storage import recover_events
+
+    log = EventLog(tmp_path / "s.log", key=new_data_key())
+    log.append({"type": "a"})
+    # The error names the key, so the log does not look damaged.
+    with pytest.raises(ValueError, match="new_data_key"):
+        recover_events(log.path, key=bytes(range(32)))

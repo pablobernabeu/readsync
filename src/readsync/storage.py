@@ -28,7 +28,7 @@ from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
-from .security import DecryptionError, decrypt, encrypt
+from .security import DecryptionError, _check_data_key, decrypt, encrypt
 
 __all__ = ["EventLog", "IntegrityError", "recover_events"]
 
@@ -54,7 +54,9 @@ class EventLog:
     path:
         File to append encrypted records to. Created if absent.
     key:
-        Symmetric key from :func:`readsync.security.new_data_key`.
+        Symmetric key from :func:`readsync.security.new_data_key`. A key that
+        Fernet cannot use, such as raw random bytes, raises ``ValueError`` here,
+        before anything is written.
 
     Each appended event is a JSON-serialisable mapping. A monotonically
     increasing ``seq`` and the previous record's chain hash are added before
@@ -62,6 +64,7 @@ class EventLog:
     """
 
     def __init__(self, path: str | Path, *, key: bytes) -> None:
+        _check_data_key(key)
         self.path = Path(path)
         self._key = key
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -146,8 +149,10 @@ def recover_events(path: str | Path, *, key: bytes) -> tuple[list[dict[str, Any]
     verifies. Use this to recover a session whose log ends in a damaged record,
     for example after a power cut, since such a log cannot be opened as an
     :class:`EventLog`. Records after the failure are not returned, because they
-    cannot be trusted.
+    cannot be trusted. A key that Fernet cannot use raises ``ValueError``, as it
+    does for :class:`EventLog`.
     """
+    _check_data_key(key)
     out: list[dict[str, Any]] = []
     last_hash = _GENESIS
     seq = 0
