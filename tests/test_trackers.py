@@ -98,6 +98,7 @@ class _Link(_FakeLink):
         self.break_pressed = 0
         self.drift_statuses: list[int] = []
         self.calibration_message = ""
+        self.transfer_error: Exception | None = None
 
     def setOfflineMode(self) -> None:
         self.calls.append("setOfflineMode")
@@ -137,8 +138,10 @@ class _Link(_FakeLink):
         self.calls.append("closeDataFile")
         return 0
 
-    def receiveDataFile(self, src: str, dest: str, opt: int = 2) -> int:
-        self.calls.append(f"receiveDataFile {src} {dest} {opt}")
+    def receiveDataFile(self, src: str, dest: str) -> int:
+        self.calls.append(f"receiveDataFile {src} {dest}")
+        if self.transfer_error is not None:
+            raise self.transfer_error
         return 1
 
     def close(self) -> int:
@@ -171,6 +174,9 @@ class _Pylink:
 
     def endRealTimeMode(self) -> None:
         self.link.calls.append("endRealTimeMode")
+
+    def closeGraphics(self) -> None:
+        self.link.calls.append("closeGraphics")
 
 
 def _connect(
@@ -242,6 +248,41 @@ def test_connect_raises_when_the_data_file_does_not_open(
         _connect(monkeypatch, tracker, link)
     tracker.close()  # releases the link without fetching a file that was never opened
     assert link.calls == ["setOfflineMode", "openDataFile s01.edf", "setOfflineMode", "close"]
+
+
+@pytest.mark.parametrize(
+    ("dummy", "fetched"), [(False, ["receiveDataFile s01.edf {}"]), (True, [])]
+)
+def test_eyelink_close_fetches_the_data_file_and_releases_the_link(
+    dummy: bool, fetched: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    local = tmp_path / "s01.edf"
+    link = _Link()
+    tracker = EyeLinkTracker(edf_name="s01", receive_to=str(local), dummy=dummy)
+    _connect(monkeypatch, tracker, link)
+    tracker._graphics_open = True
+    link.calls.clear()
+    tracker.close()
+    expected = ["setOfflineMode", "closeDataFile", *(f.format(local) for f in fetched)]
+    assert link.calls == [*expected, "close", "closeGraphics"]
+    assert tracker._link is None
+
+
+def test_eyelink_close_releases_the_link_and_graphics_when_the_transfer_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    link = _Link()
+    link.transfer_error = RuntimeError("file transfer failed")
+    tracker = EyeLinkTracker(edf_name="s01", receive_to=str(tmp_path / "s01.edf"))
+    _connect(monkeypatch, tracker, link)
+    tracker._graphics_open = True
+    with pytest.raises(RuntimeError, match="file transfer failed"):
+        tracker.close()
+    assert link.calls[-2:] == ["close", "closeGraphics"]
+    assert tracker._link is None and not tracker._graphics_open
+    calls = list(link.calls)
+    tracker.close()  # a second close does nothing
+    assert link.calls == calls
 
 
 def test_eyelink_trial_messages_and_interest_area_file(tmp_path: Path) -> None:

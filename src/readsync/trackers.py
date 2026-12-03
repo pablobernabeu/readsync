@@ -531,18 +531,31 @@ class EyeLinkTracker:
         self._link.stopRecording()
         self._pylink.endRealTimeMode()
 
-    def close(self) -> None:  # pragma: no cover - requires the host
+    def close(self) -> None:
+        """Close and fetch the data file, then release the link and the graphics.
+
+        Even when the transfer fails, the link is closed and the calibration
+        graphics are released. The error still propagates, and the data file
+        stays on the Host PC under ``edf_name``. In dummy mode no file is
+        fetched. Closing a tracker that is not connected does nothing.
+        """
         if self._link is None:
             return
-        self._link.setOfflineMode()
-        self._pylink.msecDelay(500)
-        if self._data_file_open:
-            self._data_file_open = False
-            self._link.closeDataFile()
-            if not self.dummy:
-                self._link.receiveDataFile(self.edf_name, self.receive_to or self.edf_name)
-        self._link.close()
-        self._link = None
-        if self._graphics_open:
-            self._pylink.closeGraphics()
-            self._graphics_open = False
+        # Cleared first, so that a second close() does nothing even when this
+        # one fails.
+        link, self._link = self._link, None
+        try:
+            link.setOfflineMode()
+            self._pylink.msecDelay(500)
+            if self._data_file_open:
+                self._data_file_open = False
+                link.closeDataFile()
+                if not self.dummy:
+                    link.receiveDataFile(self.edf_name, self.receive_to or self.edf_name)
+        finally:
+            try:
+                link.close()
+            finally:
+                if self._graphics_open:
+                    self._graphics_open = False
+                    self._pylink.closeGraphics()
