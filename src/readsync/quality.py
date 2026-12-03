@@ -40,10 +40,10 @@ class PassageQuality:
     the figures that follow. ``observed_rate_hz`` is the number of intervals
     between new samples over the duration, and ``sample_loss`` is the share of
     the expected samples that did not arrive as new samples. Samples are
-    expected at ``expected_rate_hz`` where it is given. Without it, they are
-    expected one per frame for an EyeLink or a ``NullTracker`` only, since
-    those deliver a new sample on every frame, and only where the log records
-    the frames. Otherwise ``sample_loss`` is ``None``. ``largest_gap`` is the
+    expected at ``expected_rate_hz`` where it is given. Without it, an EyeLink
+    or ``NullTracker`` session expects one sample per frame where the log
+    records the frames, since those trackers deliver a new sample on every
+    frame. Otherwise ``sample_loss`` is ``None``. ``largest_gap`` is the
     longest stretch without a new sample, including the stretches from the
     onset to the first sample and from the last new sample to the offset.
     ``invalid_proportion`` is the share of the polled samples marked invalid.
@@ -376,12 +376,12 @@ def log_quality(
 ) -> QualityReport:
     """Decrypt and verify ``log``, then compute its quality report.
 
-    Without ``expected_rate_hz``, the loss is measured against the frames
-    polled, one sample per frame, for an EyeLink or a ``NullTracker`` only,
-    since those deliver a new sample on every frame. Any other tracker, such
-    as a ``WebcamTracker``, needs ``expected_rate_hz`` for a loss figure, as
-    does a log that records no frames. :func:`session_quality` says which rate
-    to pass.
+    Without ``expected_rate_hz``, the loss of an EyeLink or ``NullTracker``
+    session is measured against the frames polled, one sample per frame,
+    since those trackers deliver a new sample on every frame. Any other
+    tracker, such as a ``WebcamTracker``, needs ``expected_rate_hz`` for a
+    loss figure, as does a log that records no frames. :func:`session_quality`
+    says which rate to pass.
 
     Raises the same errors as :func:`readsync.export.log_to_csv` if the log
     fails verification.
