@@ -8,6 +8,7 @@ positions matter, has been run only through the example scripts.
 
 from __future__ import annotations
 
+import json
 import runpy
 import sys
 import warnings
@@ -200,7 +201,10 @@ def test_dropped_frames_are_counted_per_passage(monkeypatch: pytest.MonkeyPatch)
 
     _fake_psychopy.install(monkeypatch, frame_rate=60.0)
     presenter = PsychoPyPresenter(size=(800, 600), fullscreen=False)
-    assert presenter.dropped_frames() is None  # no passage yet
+    assert presenter.dropped_frames() is None  # no window yet
+    # The session opens the window before its first passage.
+    presenter.now()
+    assert presenter.dropped_frames() is None
     for intervals, dropped in (([1 / 60, 2.5 / 60, 1 / 60, 3 / 60], 2), ([5 / 60], 1)):
         presenter.start_passage(Passage(id="p", text="hello"), [])
         presenter._win.intervals = list(intervals)
@@ -286,6 +290,9 @@ def test_the_example_session_runs_on_a_display_faster_than_60_hz(
         warnings.simplefilter("error")
         main()
     assert "quality report at" in capsys.readouterr().out
+    # NullTracker returns a sample at every frame, so none is lost.
+    (report,) = (tmp_path / "export").glob("*.quality.json")
+    assert json.loads(report.read_text(encoding="utf-8"))["sample_loss"] == 0.0
 
 
 def test_the_example_exports_a_session_stopped_with_escape(
@@ -319,6 +326,22 @@ def test_escape_stops_the_session_on_every_screen(
         else:
             presenter.ask(Question(id="q", text="Was it red?", answer=True))
     assert presenter._keyboard.script == []
+
+
+def test_escape_in_the_same_poll_as_the_space_bar_stops_the_session(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from readsync.session import SessionAborted
+    from tests import _fake_psychopy
+
+    _fake_psychopy.install(monkeypatch)
+    presenter = PsychoPyPresenter(size=(800, 600), fullscreen=False)
+    presenter.start_passage(Passage(id="p", text="hello"), [])
+    presenter._keyboard.script = [
+        [_fake_psychopy.KeyPress("space", 0.1), _fake_psychopy.KeyPress("escape", 0.11)]
+    ]
+    with pytest.raises(SessionAborted, match="pressed escape"):
+        presenter.tick()
 
 
 @pytest.mark.parametrize("screen", ["passage", "prompt", "question"])
