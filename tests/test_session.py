@@ -818,8 +818,11 @@ def test_a_marker_sink_without_send_is_refused_before_the_tracker_connects(
             marker_sink=sink,
         )
 
-    # A name, and a sink class that was never instantiated.
-    for wrong in ("eeg", NullMarkerSink):
+    class _Misconfigured:
+        send = "lsl"
+
+    # A name, a sink class that was never instantiated and a sink whose send cannot be called.
+    for wrong in ("eeg", NullMarkerSink, _Misconfigured()):
         with pytest.raises(TypeError, match="send"):
             session(wrong)
     session(_Forwarding(NullMarkerSink()))
