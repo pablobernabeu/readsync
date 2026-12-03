@@ -77,6 +77,7 @@ def test_trial_end_messages_attach_variables_and_close_the_trial() -> None:
         "TRIAL_RESULT 0",
     ]
     assert trial_end_messages() == ["TRIAL_RESULT 0"]
+    assert trial_end_messages({"passage": "p1"}, result=-1)[-1] == "TRIAL_RESULT -1"
 
 
 def test_trial_messages_keep_one_token_per_field_and_respect_the_cap() -> None:

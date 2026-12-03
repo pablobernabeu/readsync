@@ -42,6 +42,10 @@ _USABLE_EYES: dict[str | None, tuple[int, ...]] = {
     "right": (1, 2),
 }
 
+# The TRIAL_RESULT that closes a trial, by the status the session gives it:
+# pylink's TRIAL_OK and TRIAL_ERROR. A trial without a status counts as completed.
+_TRIAL_RESULTS: dict[object, int] = {None: 0, "completed": 0, "aborted": -1}
+
 
 @dataclass(frozen=True)
 class GazeSample:
@@ -502,8 +506,22 @@ class EyeLinkTracker:
         }
 
     def end_trial(self, variables: Mapping[str, object] | None = None) -> None:
-        """Attach the trial variables and close the trial in the data file."""
-        for message in trial_end_messages(variables):
+        """Attach the trial variables and close the trial in the data file.
+
+        Each variable whose value is not ``None`` is sent as a ``!V TRIAL_VAR``
+        message, whatever its name. The trial's ``status`` sets its
+        ``TRIAL_RESULT``: 0 for ``completed`` and -1 for ``aborted``, pylink's
+        ``TRIAL_OK`` and ``TRIAL_ERROR``. A trial without a status is closed as
+        completed, and any other status raises ``ValueError`` before anything
+        is sent.
+        """
+        status = (variables or {}).get("status")
+        result = _TRIAL_RESULTS.get(status)
+        if result is None:
+            raise ValueError(
+                f"a trial's status must be 'completed' or 'aborted', got {status!r}"
+            )
+        for message in trial_end_messages(variables, result=result):
             self.send_message(message)
 
     def stop_recording(self) -> None:

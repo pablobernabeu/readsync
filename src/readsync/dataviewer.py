@@ -122,16 +122,20 @@ def trial_start_messages(trial_id: str, ias_file: str | None = None) -> list[str
     return [message[:EYELINK_MESSAGE_LIMIT] for message in messages]
 
 
-def trial_end_messages(variables: Mapping[str, object] | None = None) -> list[str]:
+def trial_end_messages(
+    variables: Mapping[str, object] | None = None, *, result: int = 0
+) -> list[str]:
     """Messages that attach trial variables and close the trial.
 
-    Variables whose value is ``None`` are left out. ``TRIAL_RESULT 0`` closes
-    the trial without a response code, since responses are kept in the log.
+    Variables whose value is ``None`` are left out. ``result`` is the trial's
+    ``TRIAL_RESULT`` code: 0, pylink's ``TRIAL_OK``, for a trial that ran to its
+    end, and -1, ``TRIAL_ERROR``, for one that stopped early. It carries no
+    response code, since responses are kept in the log.
     """
     messages = [
         f"!V TRIAL_VAR {_value(name)} {_value(value)}"
         for name, value in (variables or {}).items()
         if value is not None
     ]
-    messages.append("TRIAL_RESULT 0")
+    messages.append(f"TRIAL_RESULT {result}")
     return [message[:EYELINK_MESSAGE_LIMIT] for message in messages]

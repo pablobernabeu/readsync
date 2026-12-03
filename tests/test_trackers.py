@@ -252,12 +252,23 @@ def test_eyelink_trial_messages_and_interest_area_file(tmp_path: Path) -> None:
     tracker._link = _FakeLink()
     areas = interest_areas(tokenise("a cat"), FixedWidthLayout())
     tracker.begin_trial("p01h", areas)
-    tracker.end_trial({"passage": "p01h", "condition": "high"})
+    tracker.end_trial(
+        {
+            "passage": "p01h",
+            "condition": "high",
+            "pair": "p01",
+            "target_ia": 6,
+            "status": "completed",
+        }
+    )
     assert tracker._link.messages == [
         "TRIALID p01h",
         "!V IAREA FILE s01_001.ias",
         "!V TRIAL_VAR passage p01h",
         "!V TRIAL_VAR condition high",
+        "!V TRIAL_VAR pair p01",
+        "!V TRIAL_VAR target_ia 6",
+        "!V TRIAL_VAR status completed",
         "TRIAL_RESULT 0",
     ]
     lines = (tmp_path / "s01_001.ias").read_text(encoding="utf-8").splitlines()
@@ -287,6 +298,27 @@ def test_eyelink_writes_each_set_under_the_name_its_message_gives(tmp_path: Path
     tracker.begin_trial("p1", interest_areas(tokenise("a cat"), FixedWidthLayout()))
     named = tracker._link.messages[1].removeprefix("!V IAREA FILE ")
     assert (folder / named).exists()
+
+
+def test_eyelink_closes_a_trial_that_stopped_early_as_an_error() -> None:
+    tracker = EyeLinkTracker()
+    tracker._link = _FakeLink()
+    tracker.end_trial({"passage": "p1", "condition": None, "status": "aborted"})
+    # The trial closes with pylink's TRIAL_ERROR, and the variable without a
+    # value is left out.
+    assert tracker._link.messages == [
+        "!V TRIAL_VAR passage p1",
+        "!V TRIAL_VAR status aborted",
+        "TRIAL_RESULT -1",
+    ]
+
+
+def test_eyelink_refuses_a_trial_status_it_cannot_map() -> None:
+    tracker = EyeLinkTracker()
+    tracker._link = _FakeLink()
+    with pytest.raises(ValueError, match="'completed' or 'aborted'"):
+        tracker.end_trial({"passage": "p1", "status": "skipped"})
+    assert tracker._link.messages == []
 
 
 def test_eyelink_trial_messages_without_interest_area_files(tmp_path: Path) -> None:
