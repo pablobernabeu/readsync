@@ -74,6 +74,19 @@ class MarkerSink(Protocol):
     def send(self, marker: Marker) -> None: ...
 
 
+def _check_sink(sink: object, name: str) -> None:
+    """Raise ``TypeError`` unless ``sink`` is an object with a ``send`` method.
+
+    A sink class passed without being instantiated is refused too, because its
+    ``send`` cannot be called without an instance.
+    """
+    # isinstance(sink, MarkerSink) would accept such a class, and from Python
+    # 3.12 it refuses an object that provides send through __getattr__, such as
+    # a wrapper that forwards to another sink.
+    if isinstance(sink, type) or not callable(getattr(sink, "send", None)):
+        raise TypeError(f"{name} must be a marker sink with a send method, got {sink!r}")
+
+
 class NullMarkerSink:
     """Records markers in memory. Used for development and tests, and as the
     fallback when no hardware marker channel is configured."""
@@ -151,12 +164,16 @@ class MultiMarkerSink:
     eye-tracker's data file and the EEG stream, for example
     ``MultiMarkerSink(EyeLinkMarkerSink(tracker), LSLMarkerSink())``. The sinks
     are called one after another, so each later sink receives the marker
-    slightly later. Put the stream whose timing matters most first.
+    slightly later. Put the stream whose timing matters most first. Anything
+    without a ``send`` method, such as a sink class that was never instantiated,
+    raises ``TypeError`` here, before a session starts.
     """
 
     def __init__(self, *sinks: MarkerSink) -> None:
         if not sinks:
             raise ValueError("MultiMarkerSink needs at least one sink")
+        for sink in sinks:
+            _check_sink(sink, "each sink")
         self.sinks: tuple[MarkerSink, ...] = sinks
 
     def send(self, marker: Marker) -> None:

@@ -98,3 +98,25 @@ def test_lsl_sink_opens_its_outlet_before_the_first_marker(monkeypatch: pytest.M
     assert sink.wait_for_recorder(1.0)
     sink.send(Marker("passage_onset", 0.0, {"passage": "p1"}))
     assert created[0].samples == [["passage_onset passage=p1"]]  # type: ignore[attr-defined]
+
+
+def test_multi_sink_accepts_only_objects_with_a_send_method() -> None:
+    from readsync.markers import MultiMarkerSink, NullMarkerSink
+
+    # A name, a list of sinks and a sink class that was never instantiated.
+    for wrong in ("eeg", [NullMarkerSink()], NullMarkerSink):
+        with pytest.raises(TypeError, match="send"):
+            MultiMarkerSink(NullMarkerSink(), wrong)
+
+    class _Forwarding:
+        """Forwards attribute lookups to another sink, as a wrapper may."""
+
+        def __init__(self, target: NullMarkerSink) -> None:
+            self._target = target
+
+        def __getattr__(self, name: str) -> object:
+            return getattr(self._target, name)
+
+    target = NullMarkerSink()
+    MultiMarkerSink(_Forwarding(target)).send(Marker("passage_onset", 0.0))
+    assert [marker.label for marker in target.markers] == ["passage_onset"]
