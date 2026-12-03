@@ -7,6 +7,7 @@ angular-error helpers are pure maths and are checked against known values.
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import importlib.metadata
 import importlib.util
@@ -808,6 +809,47 @@ def test_the_model_hash_matches_the_browser_demo_pin() -> None:
     pin = re.search(r'MODEL_URL,\s*"models/face_landmarker\.task",\s*"([0-9a-f]{64})"', manifest)
     assert pin is not None
     assert pin.group(1) == FACE_LANDMARKER_SHA256
+
+
+def _browser_constants() -> dict[str, object]:
+    """The numbers and arrays of numbers that the browser demo's record.js exports."""
+    source = (_ROOT / "web-demo" / "public" / "js" / "record.js").read_text(encoding="utf-8")
+    found = re.findall(r"^export const (\w+) = (-?[\d.]+|\[[-\d., ]+\]);$", source, re.MULTILINE)
+    return {name: json.loads(value) for name, value in found}
+
+
+def _live_demo_constants(*names: str) -> dict[str, object]:
+    """The named constants of examples/webcam_live_demo.py, read from its source.
+
+    Importing the demo needs OpenCV, which the test jobs without the webcam extra
+    do not install.
+    """
+    source = (_ROOT / "examples" / "webcam_live_demo.py").read_text(encoding="utf-8")
+    found: dict[str, object] = {}
+    for node in ast.parse(source).body:
+        if not isinstance(node, ast.Assign) or len(node.targets) != 1:
+            continue
+        target, value = node.targets[0], node.value
+        if isinstance(target, ast.Tuple) and isinstance(value, ast.Tuple):
+            pairs = list(zip(target.elts, value.elts, strict=True))
+        else:
+            pairs = [(target, value)]
+        for name, item in pairs:
+            if isinstance(name, ast.Name) and name.id in names:
+                literal = ast.literal_eval(item)
+                found[name.id] = list(literal) if isinstance(literal, tuple) else literal
+    return found
+
+
+def test_the_demos_and_the_estimator_share_their_thresholds() -> None:
+    # Each keeps its own copy of these values, so a change to one must be made to
+    # all, and the documentation of both demos gives the same thresholds.
+    browser = _browser_constants()
+    estimator = MediaPipeIrisEstimator()
+    assert browser["BLINK_OPENNESS"] == estimator.blink_openness
+    assert browser["DRIFT_LIMIT_DEG"] == estimator.max_pose_drift_deg
+    names = ("BLINK_OPENNESS", "DRIFT_LIMIT_DEG", "EMA_ALPHA", "FX_RANGE", "FY_RANGE")
+    assert _live_demo_constants(*names) == {name: browser[name] for name in names}
 
 
 def _record_loads(monkeypatch: pytest.MonkeyPatch) -> list[Path]:
