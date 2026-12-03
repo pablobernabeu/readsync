@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 import contextlib
+import os
 import socket
+import stat
+import warnings
 from collections.abc import Iterator
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -17,7 +21,11 @@ from readsync.security import (
     encrypt,
     new_data_key,
     pseudonymise,
+    read_key_file,
+    write_key_file,
 )
+
+posix_only = pytest.mark.skipif(os.name != "posix", reason="Windows has no POSIX permissions")
 
 
 @contextlib.contextmanager
@@ -69,6 +77,115 @@ def test_decrypt_detects_tampering() -> None:
     token[middle] = ord("A") if token[middle] != ord("A") else ord("B")
     with pytest.raises(DecryptionError):
         decrypt(bytes(token), key)
+
+
+@pytest.fixture
+def lax_umask() -> Iterator[None]:
+    """A umask that lets other users read new files, as many systems set."""
+    old = os.umask(0o022)
+    try:
+        yield
+    finally:
+        os.umask(old)
+
+
+@posix_only
+def test_write_key_file_creates_a_key_only_its_owner_can_read(
+    tmp_path: Path, lax_umask: None
+) -> None:
+    path = write_key_file(tmp_path / "study.key")
+    assert path == tmp_path / "study.key"
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    key, end = path.read_bytes()[:-1], path.read_bytes()[-1:]
+    assert end == b"\n"
+    assert decrypt(encrypt(b"sensitive", key), key) == b"sensitive"
+
+
+def test_write_key_file_never_replaces_a_file(tmp_path: Path) -> None:
+    path = write_key_file(tmp_path / "study.key")
+    first = path.read_bytes()
+    with pytest.raises(FileExistsError):
+        write_key_file(path)
+    assert path.read_bytes() == first
+
+
+@posix_only
+def test_write_key_file_does_not_follow_a_link(tmp_path: Path) -> None:
+    planted = tmp_path / "study.key"
+    planted.symlink_to(tmp_path / "elsewhere.key")
+    with pytest.raises(FileExistsError):
+        write_key_file(planted)
+    assert not (tmp_path / "elsewhere.key").exists()
+
+
+def test_write_key_file_needs_an_existing_folder(tmp_path: Path) -> None:
+    with pytest.raises(FileNotFoundError):
+        write_key_file(tmp_path / "keys" / "study.key")
+    assert not (tmp_path / "keys").exists()
+
+
+def test_read_key_file_returns_the_key_without_the_whitespace_around_it(tmp_path: Path) -> None:
+    key = new_data_key()
+    path = tmp_path / "study.key"
+    path.write_bytes(b" \t" + key + b"\r\n\n")
+    path.chmod(0o600)
+    assert read_key_file(path) == key
+
+
+@pytest.mark.parametrize("held", [b"", b"not-a-key-SECRETISH\n", new_data_key()[:30] + b"\n"])
+def test_read_key_file_refuses_a_file_without_a_key_and_shows_nothing_of_it(
+    tmp_path: Path, held: bytes
+) -> None:
+    path = tmp_path / "study.key"
+    path.write_bytes(held)
+    with pytest.raises(ValueError, match="does not hold a key") as refused:
+        read_key_file(path)
+    shown = str(refused.value)
+    assert str(path) in shown
+    assert not held.strip() or held.strip().decode() not in shown.replace(str(path), "")
+
+
+@posix_only
+@pytest.mark.parametrize("mode", [0o640, 0o604, 0o620, 0o602])
+def test_read_key_file_warns_when_other_users_can_read_or_change_it(
+    tmp_path: Path, mode: int
+) -> None:
+    path = write_key_file(tmp_path / "study.key")
+    path.chmod(mode)
+    with pytest.warns(UserWarning) as caught:
+        read_key_file(path)
+    assert str(caught[0].message) == (
+        f"{path} can be read or changed by users other than its owner "
+        f"({stat.filemode(path.stat().st_mode)}). Restrict it to its owner, for example "
+        "with chmod 600."
+    )
+
+
+@posix_only
+@pytest.mark.parametrize("mode", [0o600, 0o400, 0o711])
+def test_read_key_file_is_silent_when_only_its_owner_can_read_or_change_it(
+    tmp_path: Path, mode: int
+) -> None:
+    path = write_key_file(tmp_path / "study.key")
+    path.chmod(mode)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        read_key_file(path)
+
+
+def test_read_key_file_leaves_permissions_unchecked_on_windows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Windows reports every file that is not read-only as readable and
+    # writable by everyone, whatever its access control list allows.
+    key = new_data_key()
+    path = tmp_path / "study.key"
+    path.write_bytes(key + b"\n")
+    path.chmod(0o666)
+    with monkeypatch.context() as patched, warnings.catch_warnings():
+        warnings.simplefilter("error")
+        patched.setattr(os, "name", "nt")
+        assert read_key_file(path) == key
 
 
 def test_network_guard_blocks_outbound() -> None:
