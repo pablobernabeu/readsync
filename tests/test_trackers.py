@@ -220,19 +220,43 @@ def test_eyelink_trial_messages_without_interest_area_files(tmp_path: Path) -> N
 
 
 @pytest.mark.skipif(not _HAS_PYLINK, reason="needs SR Research's pylink (sr-research-pylink)")
-def test_eyelink_call_sequence_runs_in_pylink_dummy_mode(tmp_path: Path) -> None:
-    from readsync.text import FixedWidthLayout, interest_areas, tokenise
+def test_a_whole_session_runs_in_pylink_dummy_mode(tmp_path: Path) -> None:
+    from readsync import EventLog, HeadlessPresenter, ReadingSession, new_data_key
+    from readsync.text import Passage
     from readsync.trackers import EyeLinkTracker
 
-    tracker = EyeLinkTracker(dummy=True, edf_name="dummy", receive_to=str(tmp_path / "d.edf"))
-    tracker.connect()
-    tracker.begin_trial("p1", interest_areas(tokenise("a cat"), FixedWidthLayout()))
-    tracker.start_recording()
-    assert tracker.poll(0.0) is None  # dummy mode produces no samples
-    tracker.stop_recording()
-    tracker.end_trial({"passage": "p1"})
-    tracker.close()
-    assert (tmp_path / "d_001.ias").exists()
+    log = EventLog(tmp_path / "s.log", key=new_data_key())
+    ReadingSession(
+        participant="p1",
+        tracker=EyeLinkTracker(dummy=True, edf_name="dummy", receive_to=str(tmp_path / "d.edf")),
+        presenter=HeadlessPresenter(seconds_per_passage=0.1),
+        log=log,
+    ).run([Passage(id="p1", text="a cat"), Passage(id="p2", text="a dog")])
+    events = log.events()
+    assert events[-1]["type"] == "session_end" and events[-1]["status"] == "completed"
+    start = next(e for e in events if e["type"] == "session_start")
+    assert start["tracker"]["dummy"] is True
+    calibration = next(e for e in events if e["type"] == "calibration")
+    assert calibration["detail"] == "not calibrated: pylink dummy mode"
+    # The skipped checks report no error and no status.
+    checks = [e for e in events if e["type"] == "drift_check"]
+    assert [c["error"] for c in checks] == [None, None]
+    assert not any("status" in c or "drift_status" in c for c in checks)
+    assert not any(e["type"] == "gaze" for e in events)  # dummy mode produces no samples
+    assert (tmp_path / "d_001.ias").exists() and (tmp_path / "d_002.ias").exists()
+
+
+def test_dummy_mode_skips_the_setup_screen_and_the_drift_check() -> None:
+    from readsync.trackers import EyeLinkTracker
+
+    tracker = EyeLinkTracker(dummy=True)
+    tracker._pylink = object()  # no graphics may be opened
+    tracker._link = _Link()
+    tracker.calibrate()
+    assert tracker.drift_correct() is None
+    assert tracker._link.calls == []
+    assert tracker.last_calibration_message == "not calibrated: pylink dummy mode"
+    assert tracker.last_drift_status is None
 
 
 def test_eyelink_builds_calibration_graphics_from_the_connected_link() -> None:

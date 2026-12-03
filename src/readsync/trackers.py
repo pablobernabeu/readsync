@@ -5,12 +5,12 @@ does not depend on a particular device and runs with no hardware at all.
 
 ``NullTracker`` produces synthetic gaze for development and tests and must never
 be used to collect data. ``EyeLinkTracker`` drives an SR Research EyeLink through
-pylink, following SR Research's documented call sequence. Its connection, trial,
-recording and closing calls run in pylink's dummy mode, while calibration, the
-drift check and recording still have to be validated with a tracker. pylink is
-imported only when the tracker connects, so importing this module never requires
-it. Other backends, such as the webcam tracker in ``readsync.webcam``, implement
-the same protocol.
+pylink, following SR Research's documented call sequence. A whole session runs
+in pylink's dummy mode, which skips calibration and the drift check as SR
+Research's examples do, while calibration, the drift check and recording still
+have to be validated with a tracker. pylink is imported only when the tracker
+connects, so importing this module never requires it. Other backends, such as
+the webcam tracker in ``readsync.webcam``, implement the same protocol.
 """
 
 from __future__ import annotations
@@ -142,11 +142,11 @@ class EyeLinkTracker:
     """Backend for SR Research EyeLink trackers over pylink.
 
     It follows the documented pylink call sequence for configuration,
-    calibration, link sampling and the data-file transfer. The connection,
-    trial, recording and closing calls run in pylink's dummy mode, and a test
-    exercises them where pylink is installed. Calibration, the drift check and
-    recording with a tracker have not yet been validated. The pure helpers are
-    tested without pylink.
+    calibration, link sampling and the data-file transfer. A whole session runs
+    in pylink's dummy mode, which skips calibration and the drift check as SR
+    Research's examples do, and a test runs one where pylink is installed.
+    Calibration, the drift check and recording with a tracker have not yet been
+    validated. The pure helpers are tested without pylink.
 
     pylink is imported lazily in :meth:`connect`, so importing this module never
     requires the SDK. The Host PC is reached over a dedicated Ethernet link at
@@ -196,7 +196,10 @@ class EyeLinkTracker:
         ``lambda link: EyeLinkCoreGraphicsPsychoPy(link, presenter.window)``,
         with the class from SR Research's PsychoPy examples.
     dummy:
-        Connect in no-tracker simulation mode for a wiring check with no hardware.
+        Connect in pylink's dummy mode, which simulates a tracker, to test an
+        experiment without hardware. Calibration and the drift checks are
+        skipped, no gaze arrives and no data file is fetched, and the session's
+        start record notes the mode. Never use it to collect data.
     interest_area_files:
         Write each trial's interest-area set beside the local EDF file and name it
         in the trial's messages. Set to ``False`` to send the trial messages alone.
@@ -319,6 +322,13 @@ class EyeLinkTracker:
     def calibrate(self) -> None:
         if self._link is None:
             raise RuntimeError("connect() must be called before calibrate()")
+        if self.dummy:
+            # With no tracker, pylink's setup screen can wait indefinitely and its
+            # drift check raises "Invalid tracker mode", so SR Research's examples
+            # skip both in dummy mode. The message marks the log and the quality
+            # report.
+            self.last_calibration_message = "not calibrated: pylink dummy mode"
+            return
         if not self._graphics_open:
             graphics = self.graphics
             if graphics is None and self.graphics_factory is not None:
@@ -344,9 +354,10 @@ class EyeLinkTracker:
         in which case no error value applies and ``None`` is returned.
         Otherwise, the first number in the Host PC's calibration message is
         returned as the error. The message format and the unit of that number
-        still have to be confirmed against the device.
+        still have to be confirmed against the device. In pylink's dummy mode,
+        the check is skipped and ``None`` is returned with no status.
         """
-        if self._link is None:
+        if self._link is None or self.dummy:
             return None
         width, height = self.screen_size
         status = self._link.doDriftCorrect(width // 2, height // 2, 1, 1)
@@ -431,6 +442,7 @@ class EyeLinkTracker:
             "calibration": self.calibration,
             "eye": self.eye,
             "edf": self.edf_name,
+            "dummy": self.dummy,
         }
 
     def end_trial(self, variables: Mapping[str, object] | None = None) -> None:
