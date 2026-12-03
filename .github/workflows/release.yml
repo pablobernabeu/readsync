@@ -4,10 +4,11 @@
 # publish, and the publish job uploads exactly those files through PyPI's
 # trusted publishing, so no PyPI token is stored in the repository.
 #
-# Before the first upload, the maintainer chooses the distribution name, sets it
-# as the project name in pyproject.toml and registers a pending trusted
-# publisher for it on PyPI, naming this repository, this file (release.yml) and
-# the environment "pypi".
+# When a job names an environment that does not exist, GitHub creates it without
+# protection rules. The environment "pypi" must therefore be created with a
+# required reviewer, or the publish job uploads without approval. The project's
+# trusted publisher on PyPI names this repository, this file (release.yml) and
+# that environment.
 name: Release
 
 on:
