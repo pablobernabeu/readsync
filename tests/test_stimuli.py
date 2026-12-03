@@ -581,6 +581,19 @@ def test_the_browser_demo_uses_the_bundled_frequency_set() -> None:
         ([{"id": "a", "text": "one two", "questions": 5}], "'questions' must be a list"),
         ([{"id": "a", "text": "one two", "target": "two"}], "'target' must be an object"),
         ([{"id": "a", "text": "one two", "target": 0}], "'target' must be an object, got 0"),
+        # str() would turn ["two"] into "['two']", whose brackets strip as punctuation.
+        (
+            [{"id": "a", "text": "one two", "target": {"word_index": 1, "word": ["two"]}}],
+            "the target word must be a string or a number",
+        ),
+        (
+            [{"id": "a", "text": "one True", "target": {"word_index": 1, "word": True}}],
+            "the target word must be a string or a number",
+        ),
+        (
+            [{"id": "a", "text": "one two", "words": [{"index": 1, "text": ["two"]}]}],
+            "the text of word 1 must be a string or a number",
+        ),
     ],
 )
 def test_loader_refuses_inconsistent_items(
@@ -590,6 +603,17 @@ def test_loader_refuses_inconsistent_items(
     path.write_text(json.dumps({"items": items}), encoding="utf-8")
     with pytest.raises(ValueError, match=message):
         load_stimulus_set(path)
+
+
+def test_a_number_may_name_a_numeral(tmp_path: Path) -> None:
+    item = {
+        "id": "a",
+        "text": "In 1990 it cost 3.5 pounds.",
+        "target": {"word_index": 1, "word": 1990},
+        "words": [{"index": 4, "text": 3.5, "zipf": 3.0}],
+    }
+    loaded = _set_of(tmp_path, [item]).items[0]
+    assert (loaded.target_index, loaded.word_zipf) == (1, {4: 3.0})
 
 
 def test_target_word_may_carry_punctuation_in_the_text(tmp_path: Path) -> None:

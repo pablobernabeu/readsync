@@ -81,7 +81,19 @@ def _nfc(text: str) -> str:
     return unicodedata.normalize("NFC", text)
 
 
-def _same_word(annotated: object, token: str) -> bool:
+def _annotated_word(value: object, what: str, where: str) -> str:
+    """Return an annotated word as text, refusing a value that cannot be a word.
+
+    A number stands for a numeral such as 1990. A list such as ``["two"]`` is
+    refused, because ``str()`` would put the word between brackets, which
+    :func:`_same_word` strips as punctuation.
+    """
+    if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+        raise ValueError(f"{where}: {what} must be a string or a number, got {value!r}")
+    return str(value)
+
+
+def _same_word(annotated: str, token: str) -> bool:
     """Whether an annotation names the token.
 
     Case, the Unicode normalisation form and leading or trailing punctuation
@@ -89,7 +101,7 @@ def _same_word(annotated: object, token: str) -> bool:
     decomposed ``café`` names a precomposed one. Tokens made only of
     punctuation, such as an en dash and an em dash, must match exactly.
     """
-    a = _nfc(str(annotated)).casefold()
+    a = _nfc(annotated).casefold()
     t = _nfc(token).casefold()
     return a == t or _strip_punctuation(a) == _strip_punctuation(t) != ""
 
@@ -488,7 +500,9 @@ def _check_target(item_id: str, target: dict[str, Any], passage: Passage) -> int
         )
     word = target.get("word")
     token = passage.words[index].text
-    if word is not None and not _same_word(word, token):
+    if word is not None and not _same_word(
+        _annotated_word(word, "the target word", f"item {item_id!r}"), token
+    ):
         raise ValueError(
             f"item {item_id!r}: target word_index {index} points at {token!r}, not {word!r}"
         )
@@ -524,7 +538,9 @@ def _parse_word_zipf(item: dict[str, Any], passage: Passage) -> dict[int, float]
         seen.add(index)
         token = passage.words[index].text
         text = entry.get("text")
-        if text is not None and not _same_word(text, token):
+        if text is not None and not _same_word(
+            _annotated_word(text, f"the text of word {index}", where), token
+        ):
             raise ValueError(
                 f"{where}: word {index} is {token!r} in the text but {text!r} in its "
                 "frequency entry; indices count the whitespace-separated words of the "
