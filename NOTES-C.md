@@ -47,13 +47,13 @@ The last commit on the branch, "Stop the session when the experimenter presses E
 
 ## 5. Settings the tracker refuses (hardware 10, first part, commit 39565be, and review findings 1 and 24)
 
-- `connect()` raises `RuntimeError` when `openDataFile` returns an error, naming the file, and when a configuration command returns a result other than 0, naming the command and the result. The commands set the sample rate, the calibration type, the screen coordinates, the parse type, the event filter, the data file's sample fields when given and the link's sample fields. One more adds the preamble line of section 10.
+- `connect()` raises `RuntimeError` when `openDataFile` returns an error, naming the file, and when a configuration command returns a result other than 0, naming the command and the result. The message says that the setting may not have taken effect, because a result such as `NO_REPLY` need not mean a refusal. The commands set the sample rate, the calibration type, the screen coordinates, the parse type, the event filter, the data file's sample fields when given and the link's sample fields. One more adds the preamble line of section 10.
 - What pylink documents: 0 as success for `openDataFile`, and 0 as `OK_RESULT` for the result that `commandResult()` reads, which can also be `NO_REPLY`. `sendCommand`'s docstring says only that it returns the command result and raises when the command cannot be sent.
 - What is known of the results beyond that: pylink's dummy mode returns 0 for any command, even a nonsense one. A reviewer called pylink 2.2.596's `sendCommand` over a stand-in for its C library. For the results 1, -1 to -5 and -100, pylink raised `RuntimeError` itself, with a message such as "Bad value" that does not name the command. Other results, such as `NO_REPLY` (1000) and 27, were returned, and `connect()` raises for those. Which result a tracker gives for a setting it refuses, such as a sample rate it does not offer, has not been checked with a tracker (see "Checks for the lab").
 - `close()` fetches no data file that holds only its configuration (section 8), so after a refused setting the error reported is the one that stopped the session, and the session can be run again under the same names.
-- With the default `sample_rate=1000`, a tracker that returns an error for 1000 Hz stops the session at `connect()`.
+- With the default `sample_rate=1000`, a tracker that does not report success for 1000 Hz stops the session at `connect()`.
 - False claims: none. ARCHITECTURE.md:40 could say that `connect` stops on a refused setting.
-- CHANGELOG (behaviour changes, **breaks scripts**): `EyeLinkTracker.connect` raises `RuntimeError` when the tracker cannot open the data file or returns an error for a setting, such as the sample rate. Before, the session went on without a data file, or with the tracker's own setting while the log recorded the requested one, unless pylink raised the error itself.
+- CHANGELOG (behaviour changes, **breaks scripts**): `EyeLinkTracker.connect` raises `RuntimeError` when the tracker cannot open the data file or does not report success for a setting, such as the sample rate. Before, the session went on without a data file, or with the tracker's own setting while the log recorded the requested one, unless pylink raised the error itself.
 
 ## 6. The eye the session uses (hardware 10 and interface 4, commit d5d0afb)
 
@@ -90,7 +90,7 @@ The last commit on the branch, "Stop the session when the experimenter presses E
 
 - After opening the data file, `EyeLinkTracker` sends `add_file_preamble_text 'RECORDED BY readsync <version>'`. SR Research's demos send such a line, because Data Viewer's Inspector shows a preamble line that starts with `RECORDED BY`. This has not been checked in Data Viewer.
 - While configuring, it reads the Host PC's version string once into `host_version`, which stays `None` in dummy mode. No model is inferred from it.
-- `describe()`, which `session_start` records, gives `backend`, `manufacturer` (`SR Research`), `dummy`, `host_version`, `pylink` (pylink's version, or `None` when pylink gives none as a string), `screen_size`, `sample_rate`, `calibration`, `eye`, `edf`, `local_edf`, `file_sample_data`, `link_sample_data`, `file_event_filter` and `parse_type`. The last four come from the settings sent to the tracker. With a tracker, `connect` stops on a setting for which the tracker returns an error (section 5). In dummy mode, pylink accepts any setting.
+- `describe()`, which `session_start` records, gives `backend`, `manufacturer` (`SR Research`), `dummy`, `host_version`, `pylink` (pylink's version, or `None` when pylink gives none as a string), `screen_size`, `sample_rate`, `calibration`, `eye`, `edf`, `local_edf`, `file_sample_data`, `link_sample_data`, `file_event_filter` and `parse_type`. The last four come from the settings sent to the tracker. With a tracker, `connect` stops on a setting for which the tracker does not report success (section 5). In dummy mode, pylink accepts any setting.
 - `local_edf` is the data file's name without its folder, for example `s01.edf` (revised interface 6, review findings 3, 16 and 20, commit bb6f8c7). An absolute `receive_to` therefore puts no folder or user name in the log or the event CSV. The name itself is recorded as given, so a name that holds the date of the session, as PsychoPy's data-file names do, puts that date in the CSV, although `log_to_csv` otherwise leaves the session's start time out (see "For other clusters").
 - False claims: CHANGELOG.md:7 says that the EyeLink and PsychoPy backends report their settings. With `NullTracker.describe()` (section 11) and A1's headless presenter, every bundled tracker and presenter does. ARCHITECTURE.md:51, the `session_start` row, could list the EyeLink's fields or point to `describe()`.
 - CHANGELOG (new features, **alters recorded data**): The EyeLink data file names the software that wrote it in a `RECORDED BY readsync <version>` preamble line. The tracker settings in `session_start` add the manufacturer, dummy mode, the Host PC's version string, pylink's version, the name of the local data file and the sample, event and parse settings sent to the tracker.
@@ -232,7 +232,7 @@ The review's 30 confirmed findings are fixed in the commits after the one that s
 - 22 (`NullTracker.rate_hz`): ed7235f, section 11.
 - 6, 8, 9, 10, 11, 12, 15 and 17 (tracker tests): a3cb9bd.
 - 21 (the reason for refusing an earlier session's names): 925f010.
-- 24 (what pylink documents about command results): c74978a, section 5.
+- 24 (what pylink documents about command results): c74978a, section 5. In 1bd2ca9, the error message gives the result without calling it a refusal.
 - 25, 27, 28 and 29 (wording): e6df4f1.
 
 The three refuted findings needed no change. The verifier of the one on refused settings showed that pylink raises some refusals itself, which section 5 now states.
