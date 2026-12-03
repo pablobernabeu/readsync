@@ -161,6 +161,15 @@ def test_the_rate_cap_holds_on_a_fast_display() -> None:
     assert 59 <= len(emitted) <= 61
 
 
+def test_the_rate_cap_cannot_be_changed_after_construction() -> None:
+    # poll() keeps the interval set at construction, so describe() would record a
+    # changed cap that was never applied.
+    tracker = WebcamTracker(estimator=ScriptedEstimator(None), max_rate_hz=30.0)
+    with pytest.raises(AttributeError):
+        tracker.max_rate_hz = 60.0  # type: ignore[misc]
+    assert tracker.describe()["max_rate_hz"] == 30.0
+
+
 def test_a_slightly_early_poll_counts_as_on_time() -> None:
     tracker = _running_tracker(ScriptedEstimator((0.5, 0.5, 1.0)), max_rate_hz=10.0)
     assert tracker.poll(0.0) is not None

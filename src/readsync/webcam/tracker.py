@@ -199,7 +199,7 @@ class WebcamTracker:
         self.screen_size = screen_size
         self.min_confidence = min_confidence
         self.device_index = device_index
-        self.max_rate_hz = max_rate_hz
+        self._max_rate_hz = max_rate_hz
         self.frame_timeout = frame_timeout
         self.calibration_note = calibration_note
         self._camera = camera
@@ -247,6 +247,11 @@ class WebcamTracker:
         calibrate = getattr(self.estimator, "calibrate", None)
         if callable(calibrate):
             calibrate()
+
+    @property
+    def max_rate_hz(self) -> float:
+        """The cap on emitted samples per second, as set at construction."""
+        return self._max_rate_hz
 
     @property
     def last_calibration_message(self) -> str | None:
