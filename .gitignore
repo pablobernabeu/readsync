@@ -17,10 +17,15 @@ htmlcov/
 .venv/
 venv/
 
-# Participant data must never be committed
+# Participant data must never be committed. Besides the session logs and exports,
+# this covers EyeLink data files, their ASC conversions and the interest-area sets
+# written beside them, with extensions matched in any letter case.
 data/
 export/
 *.log
+*.[Ee][Dd][Ff]
+*.[Aa][Ss][Cc]
+*.[Ii][Aa][Ss]
 
 # Downloaded model weights (fetched on demand; not source)
 models/*.task

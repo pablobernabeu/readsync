@@ -1,5 +1,5 @@
 [build-system]
-requires = ["hatchling>=1.21"]
+requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [project]
@@ -8,19 +8,23 @@ dynamic = ["version"]
 description = "Toolkit for reading experiments with eye-tracking and EEG markers, with annotated stimuli and an encrypted, tamper-evident session log."
 readme = "README.md"
 requires-python = ">=3.10"
-license = { text = "MIT" }
+# The code is released under the MIT Licence and the bundled stimulus sets under
+# CC BY-SA 4.0, as each set states, so the licence expression names both.
+license = "MIT AND CC-BY-SA-4.0"
+license-files = ["LICENSE", "LICENSES/CC-BY-SA-4.0.txt"]
 authors = [{ name = "Pablo Bernabeu" }]
 keywords = ["reading", "eye-tracking", "psycholinguistics", "EEG", "offline", "open-science"]
 classifiers = [
   "Development Status :: 3 - Alpha",
   "Intended Audience :: Science/Research",
-  "License :: OSI Approved :: MIT License",
   "Programming Language :: Python :: 3.10",
   "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
   "Programming Language :: Python :: 3.14",
+  "Programming Language :: Python :: 3.15",
   "Topic :: Scientific/Engineering",
+  "Typing :: Typed",
 ]
 
 # The core depends only on cryptography, so the package installs and its tests run
@@ -32,7 +36,10 @@ dependencies = [
 
 [project.optional-dependencies]
 # Stimulus presentation on a screen. PsychoPy is large and platform-sensitive, so it
-# is opt-in. The headless presenter needs none of it.
+# is opt-in. The headless presenter needs none of it. Each PsychoPy release states
+# the Python versions it supports, and pip refuses this extra on other versions.
+# A Python version marker here would let the extra install without PsychoPy, and
+# the presenter would then fail only when it opens its window.
 present = ["psychopy>=2024.1"]
 # The EyeLink backend. SR Research publishes pylink on PyPI under a proprietary
 # licence that permits educational and non-commercial use.
@@ -50,12 +57,18 @@ webcam = ["mediapipe>=0.10,<0.11,!=0.10.30,!=0.10.31"]
 stimuli = ["wordfreq>=3.1.1,<4"]
 # Lab Streaming Layer marker transport for EEG co-registration.
 lsl = ["pylsl>=1.16"]
-dev = ["pytest>=8", "ruff>=0.5", "mypy>=1.10"]
+# The problems that a linter or a type checker reports change from one release to
+# the next, so the development tools are pinned, and CI and a contributor's machine
+# run the same versions. An update is then a change of its own, checked by CI. The
+# tests also import packaging to compare versions, and the lower bound that pytest
+# sets for it is enough.
+dev = ["pytest==9.2.0", "ruff==0.17.6", "mypy==2.4.1", "packaging>=24"]
 
 [project.urls]
 Homepage = "https://github.com/pablobernabeu/readsync"
 Repository = "https://github.com/pablobernabeu/readsync"
 Issues = "https://github.com/pablobernabeu/readsync/issues"
+Changelog = "https://github.com/pablobernabeu/readsync/blob/main/CHANGELOG.md"
 
 # The version is defined once, in src/readsync/_version.py. Between releases,
 # it ends in .devN, and CITATION.cff gives the last release. At a release, both
@@ -65,6 +78,36 @@ path = "src/readsync/_version.py"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/readsync"]
+
+# The source distribution takes only the paths below, as well as pyproject.toml, the
+# README, the licence files and the top-level .gitignore, which hatchling always adds.
+# Files written elsewhere in the working tree therefore stay out of it, such as the
+# MediaPipe runtime and model that the browser demo fetches. Only the demo's own
+# .gitignore excludes those, and hatchling reads only the top-level one, whose rules
+# keep EyeLink files, logs and the data/ and export/ folders out of the listed
+# folders. From the demo, it takes the README, which the main README links to, and
+# the gaze code with its tests. It also takes the copy of the frequency set, which a
+# Python test compares with stimuli/, and the asset manifest, which a Python test
+# compares with the webcam module's model URL and digest.
+[tool.hatch.build.targets.sdist]
+include = [
+  "/src",
+  "/tests",
+  "/examples",
+  "/stimuli",
+  "/models/README.md",
+  "/web-demo/README.md",
+  "/web-demo/package.json",
+  "/web-demo/public/js",
+  "/web-demo/public/stimuli",
+  "/web-demo/scripts/assets-manifest.mjs",
+  "/web-demo/test",
+  "/ARCHITECTURE.md",
+  "/CHANGELOG.md",
+  "/CITATION.cff",
+  "/CONTRIBUTING.md",
+  "/SECURITY.md",
+]
 
 [tool.ruff]
 line-length = 100
