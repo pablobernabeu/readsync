@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import errno
 import os
 import socket
 import stat
@@ -96,8 +97,12 @@ def test_write_key_file_creates_a_key_only_its_owner_can_read(
     path = write_key_file(tmp_path / "study.key")
     assert path == tmp_path / "study.key"
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
-    key, end = path.read_bytes()[:-1], path.read_bytes()[-1:]
-    assert end == b"\n"
+
+
+def test_write_key_file_writes_a_key_and_one_newline(tmp_path: Path) -> None:
+    held = write_key_file(tmp_path / "study.key").read_bytes()
+    key = held.strip()
+    assert held == key + b"\n"
     assert decrypt(encrypt(b"sensitive", key), key) == b"sensitive"
 
 
@@ -110,12 +115,23 @@ def test_write_key_file_never_replaces_a_file(tmp_path: Path) -> None:
 
 
 @posix_only
-def test_write_key_file_does_not_follow_a_link(tmp_path: Path) -> None:
-    planted = tmp_path / "study.key"
-    planted.symlink_to(tmp_path / "elsewhere.key")
+def test_write_key_file_does_not_follow_a_link(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path, target = tmp_path / "study.key", tmp_path / "elsewhere.key"
+    real_open = os.open
+
+    # The link is planted just before the file is created, where a check for a
+    # link made before the creation would miss it.
+    def planting_open(file: Any, flags: int, mode: int = 0o777, **kwargs: Any) -> int:
+        if Path(file) == path and not os.path.lexists(path):
+            path.symlink_to(target)
+        return real_open(file, flags, mode, **kwargs)
+
+    monkeypatch.setattr(os, "open", planting_open)
     with pytest.raises(FileExistsError):
-        write_key_file(planted)
-    assert not (tmp_path / "elsewhere.key").exists()
+        write_key_file(path)
+    assert not target.exists()
 
 
 def test_write_key_file_needs_an_existing_folder(tmp_path: Path) -> None:
@@ -132,12 +148,27 @@ def test_write_key_file_commits_the_key_to_disk(
     real_fsync = os.fsync
 
     def fsync(fd: int) -> None:
-        synced.append(path.read_bytes())
+        if os.path.samestat(os.fstat(fd), os.stat(path)):
+            synced.append(path.read_bytes())
         real_fsync(fd)
 
     monkeypatch.setattr(os, "fsync", fsync)
     write_key_file(path)
-    assert synced == [path.read_bytes()]
+    assert synced and synced[-1] == path.read_bytes()
+
+
+def test_write_key_file_removes_a_key_that_may_not_have_reached_the_disk(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def failing_fsync(fd: int) -> None:
+        raise OSError(errno.EIO, os.strerror(errno.EIO))
+
+    monkeypatch.setattr(os, "fsync", failing_fsync)
+    path = tmp_path / "study.key"
+    with pytest.raises(OSError) as failed:
+        write_key_file(path)
+    assert failed.value.errno == errno.EIO
+    assert not path.exists()
 
 
 def test_read_key_file_returns_the_key_without_the_whitespace_around_it(tmp_path: Path) -> None:
@@ -159,6 +190,17 @@ def test_read_key_file_refuses_a_file_without_a_key_and_shows_nothing_of_it(
     shown = str(refused.value)
     assert str(path) in shown
     assert not held.strip() or held.strip().decode() not in shown.replace(str(path), "")
+
+
+@posix_only
+def test_read_key_file_gives_only_the_error_for_a_file_without_a_key(tmp_path: Path) -> None:
+    path = tmp_path / "notes.txt"
+    path.write_text("not a key\n", encoding="utf-8")
+    path.chmod(0o644)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        with pytest.raises(ValueError, match="does not hold a key"):
+            read_key_file(path)
 
 
 @posix_only

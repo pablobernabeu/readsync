@@ -14,6 +14,7 @@ on systems with POSIX permissions, such as Linux and macOS.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import hmac
 import ipaddress
@@ -91,12 +92,12 @@ def write_key_file(path: str | Path) -> Path:
 
     Replacing a key, or losing it, would leave the logs encrypted under it
     unreadable. The file is therefore created only if nothing exists at
-    ``path``, not even a link, and the key is committed to the disk before the
-    function returns. On systems with POSIX permissions, such as Linux and
-    macOS, only the file's owner can read and write it. Windows has no such
-    permissions, and the file takes those of its folder, so keep it in a folder
-    that only its owner can open. The key is followed by a newline, which
-    :func:`read_key_file` removes.
+    ``path``, not even a link, and the operating system is asked to commit the
+    key to the disk before the function returns. On systems with POSIX
+    permissions, such as Linux and macOS, only the file's owner can read and
+    write it. Windows has no such permissions, and the file takes those of its
+    folder, so keep it in a folder that only its owner can open. The key is
+    followed by a newline, which :func:`read_key_file` removes.
 
     Parameters
     ----------
@@ -109,16 +110,27 @@ def write_key_file(path: str | Path) -> Path:
         If anything exists at ``path``.
     FileNotFoundError
         If the folder of ``path`` does not exist.
+    OSError
+        If the key cannot be written or committed to the disk, for example on a
+        full disk. The file is then removed.
     """
     out = Path(path)
     # O_EXCL makes creation and the check for an existing file one step, and
     # it refuses a link, so a link planted at the path cannot redirect the key.
     # Without O_BINARY, Windows would write the newline as two characters.
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
-    with os.fdopen(os.open(out, flags, 0o600), "wb") as fh:
-        fh.write(new_data_key() + b"\n")
-        fh.flush()
-        os.fsync(fh.fileno())
+    fd = os.open(out, flags, 0o600)
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(new_data_key() + b"\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+    except BaseException:
+        # A key that may not have reached the disk must not stay where
+        # read_key_file would take it for a good one.
+        with contextlib.suppress(OSError):
+            out.unlink()
+        raise
     return out
 
 
