@@ -59,8 +59,10 @@ stimuli = ["wordfreq>=3.1.1,<4"]
 lsl = ["pylsl>=1.16"]
 # The problems that a linter or a type checker reports change from one release to
 # the next, so the development tools are pinned, and CI and a contributor's machine
-# run the same versions. An update is then a change of its own, checked by CI.
-dev = ["pytest==9.2.0", "ruff==0.17.6", "mypy==2.4.1"]
+# run the same versions. An update is then a change of its own, checked by CI. The
+# tests also import packaging to compare versions, and the lower bound that pytest
+# sets for it is enough.
+dev = ["pytest==9.2.0", "ruff==0.17.6", "mypy==2.4.1", "packaging>=24"]
 
 [project.urls]
 Homepage = "https://github.com/pablobernabeu/readsync"
