@@ -135,7 +135,8 @@ class NullTracker:
         The frame, in pixels, in which the synthetic gaze moves.
     rate_hz:
         Deprecated and ignored, because the presenter's frame rate sets the
-        rate. Passing it issues a ``DeprecationWarning``.
+        rate. Passing it, or reading or setting the ``rate_hz`` attribute,
+        issues a ``DeprecationWarning``.
     """
 
     def __init__(
@@ -150,7 +151,29 @@ class NullTracker:
             )
         self.width = width
         self.height = height
+        self._rate_hz = 60 if rate_hz is None else rate_hz
         self._recording = False
+
+    @property
+    def rate_hz(self) -> int:
+        """Deprecated and without effect: the rate given to the constructor, 60
+        by default."""
+        self._warn_rate_hz()
+        return self._rate_hz
+
+    @rate_hz.setter
+    def rate_hz(self, value: int) -> None:
+        self._warn_rate_hz()
+        self._rate_hz = value
+
+    @staticmethod
+    def _warn_rate_hz() -> None:
+        warnings.warn(
+            "NullTracker.rate_hz is deprecated and has no effect: the tracker returns a "
+            "sample at every poll while recording, so its rate is the presenter's frame rate.",
+            DeprecationWarning,
+            stacklevel=3,
+        )
 
     def connect(self) -> None:
         return None

@@ -77,6 +77,18 @@ def test_null_tracker_warns_that_it_ignores_a_rate() -> None:
         NullTracker(width=800, height=600)
 
 
+def test_null_tracker_warns_when_its_rate_attribute_is_used() -> None:
+    with pytest.warns(DeprecationWarning, match="ignores rate_hz"):
+        tracker = NullTracker(rate_hz=30)
+    with pytest.warns(DeprecationWarning, match=r"NullTracker\.rate_hz is deprecated"):
+        assert tracker.rate_hz == 30
+    with pytest.warns(DeprecationWarning, match=r"NullTracker\.rate_hz is deprecated"):
+        tracker.rate_hz = 120
+    with pytest.warns(DeprecationWarning, match=r"NullTracker\.rate_hz is deprecated"):
+        assert tracker.rate_hz == 120
+        assert NullTracker().rate_hz == 60  # the default before it was deprecated
+
+
 def test_null_tracker_describes_its_gaze_as_synthetic() -> None:
     assert NullTracker().describe() == {"backend": "null", "synthetic": True}
 
