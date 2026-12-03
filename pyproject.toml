@@ -64,6 +64,30 @@ path = "src/readsync/__init__.py"
 [tool.hatch.build.targets.wheel]
 packages = ["src/readsync"]
 
+# The source distribution takes only the paths below, as well as pyproject.toml, the
+# README and the licence, which hatchling always adds. Files written into the
+# working tree therefore stay out of it: an EyeLink data file from a session, or
+# the MediaPipe runtime and model that the browser demo fetches, which only
+# web-demo/.gitignore excludes and hatchling does not read. From the demo, it takes
+# the gaze code with its tests and the stimulus copy that a Python test compares.
+[tool.hatch.build.targets.sdist]
+include = [
+  "/src",
+  "/tests",
+  "/examples",
+  "/stimuli",
+  "/models/README.md",
+  "/web-demo/package.json",
+  "/web-demo/public/js",
+  "/web-demo/public/stimuli",
+  "/web-demo/test",
+  "/ARCHITECTURE.md",
+  "/CHANGELOG.md",
+  "/CITATION.cff",
+  "/CONTRIBUTING.md",
+  "/SECURITY.md",
+]
+
 [tool.ruff]
 line-length = 100
 src = ["src", "tests"]
