@@ -368,3 +368,69 @@ def test_the_session_start_records_the_software_and_materials(
     assert start["passages_sha256"] == {
         "p1": hashlib.sha256(_TEXT.encode("utf-8")).hexdigest()
     }
+
+
+def _main_with_a_refused_model(
+    demo: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, error: str
+) -> tuple[Path, list[int]]:
+    """Run the demo's ``main`` with an estimator whose ``prepare`` raises ``error``.
+
+    Returns the model file and the index of each camera that was opened. The
+    window calls are stand-ins and ESC is pressed at the first prompt, so a demo
+    that carried on would stop there.
+    """
+
+    class _Refused(_Estimator):
+        def prepare(self) -> None:
+            raise RuntimeError(error)
+
+    opened: list[int] = []
+
+    def capture(index: int) -> _Capture:
+        opened.append(index)
+        return _Capture(index)
+
+    monkeypatch.chdir(tmp_path)
+    model = tmp_path / "face_landmarker.task"
+    model.write_bytes(b"stand-in")
+    monkeypatch.setattr(sys, "argv", ["webcam_live_demo.py", "--model", str(model)])
+    monkeypatch.setattr(demo, "MediaPipeIrisEstimator", _Refused)
+    monkeypatch.setattr(demo.cv2, "VideoCapture", capture)
+    for name in ("namedWindow", "resizeWindow", "imshow", "destroyAllWindows"):
+        monkeypatch.setattr(demo.cv2, name, lambda *args: None)
+    monkeypatch.setattr(demo.cv2, "waitKey", lambda delay: 27)
+    demo.main()
+    return model, opened
+
+
+def test_a_refused_model_stops_the_demo_before_the_camera_opens(
+    demo: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    error = "the model has SHA-256 abc, but def was expected"
+    model, opened = _main_with_a_refused_model(demo, monkeypatch, tmp_path, error)
+    out = capsys.readouterr().out
+    assert opened == []
+    assert not (tmp_path / "data").exists()
+    assert error in out
+    # The demo has no option for another digest, so it says how to fetch the
+    # pinned model.
+    assert "This demo loads only the pinned model" in out
+    assert f"curl -L -o {model} {demo.FACE_LANDMARKER_URL}" in out
+
+
+def test_the_demo_offers_the_pinned_model_only_when_the_file_differs_from_it(
+    demo: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(demo, "FACE_LANDMARKER_SHA256", hashlib.sha256(b"stand-in").hexdigest())
+    error = "mediapipe is not installed"
+    _, opened = _main_with_a_refused_model(demo, monkeypatch, tmp_path, error)
+    out = capsys.readouterr().out
+    assert opened == []
+    assert error in out
+    assert "pinned model" not in out

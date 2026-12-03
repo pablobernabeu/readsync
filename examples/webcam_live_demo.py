@@ -32,8 +32,8 @@ Requirements:
 
 The MediaPipe FaceLandmarker model file has to be downloaded once. If it is
 missing, the script prints where to get it. If its SHA-256 differs from the
-digest that readsync pins, the script says so and stops before opening the
-camera.
+digest that readsync pins, the script says so, prints the command that downloads
+the pinned model and stops before opening the camera.
 
 Controls:
     During calibration, look at each dot until it moves on.
@@ -66,6 +66,7 @@ from readsync import (
     pseudonymise,
 )
 from readsync.webcam import (
+    FACE_LANDMARKER_SHA256,
     FACE_LANDMARKER_URL,
     GazeSignals,
     HeadAwareGazeModel,
@@ -412,6 +413,11 @@ def main() -> None:
         estimator.prepare()
     except RuntimeError as exc:
         print(exc)
+        # The estimator's message also offers another digest, which this demo has
+        # no option for.
+        if hashlib.sha256(args.model.read_bytes()).hexdigest() != FACE_LANDMARKER_SHA256:
+            print("This demo loads only the pinned model. Download it again with:")
+            print(f"  curl -L -o {args.model} {FACE_LANDMARKER_URL}")
         return
 
     passages = load_passages(args.stimuli)
