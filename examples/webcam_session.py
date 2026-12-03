@@ -1,6 +1,6 @@
 """Run a reading session with a webcam in place of the eye-tracker.
 
-A session needs only a different tracker. A :class:`WebcamTracker` driving a
+A session needs only a different tracker. A ``WebcamTracker`` driving a
 camera and a gaze estimator takes the place of ``EyeLinkTracker``, and the
 presentation, the encrypted log and the export work as before.
 
@@ -21,8 +21,8 @@ Fetch the FaceLandmarker model into models/ first, as models/README.md
 describes.
 
 The estimator needs a calibration for each participant, fitted before the
-session. The placeholder below is fitted from a few synthetic points so that the
-script runs as a check of the set-up. A study fits a ``HeadAwareGazeModel`` from
+session. This script fits a placeholder from a few synthetic points, so that it
+runs as a check of the set-up. A study fits a ``HeadAwareGazeModel`` from
 the reader's own eyes, as examples/webcam_live_demo.py does, and passes it as
 ``model``. It also passes the calibration's outcome, such as the model's
 cross-validated error, to ``WebcamTracker`` as ``calibration_note``. The session
