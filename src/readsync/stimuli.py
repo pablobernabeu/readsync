@@ -6,8 +6,9 @@ module reads such a file into structured objects.
 
 The format is JSON with study metadata (name, language, licence, source, citation
 and a design note) and a list of items. Each item has an ``id`` and ``text`` and
-may carry experimental annotation: a ``condition`` label, a ``target`` word with
-its index and properties, per-word frequencies under ``words``, multi-word
+may carry experimental annotation: a ``condition`` label, a ``pair`` label
+shared by the versions of one frame, a ``target`` word with its index and
+properties, per-word frequencies under ``words``, multi-word
 ``regions``, each labelled with the component of reading it is built to load,
 and comprehension ``questions`` tied to those regions. A simpler file that holds only a list of
 ``{"id", "text"}`` objects, or an object with a ``"passages"`` key, is also
@@ -34,6 +35,7 @@ from __future__ import annotations
 import difflib
 import json
 import math
+import random
 import re
 import unicodedata
 import warnings
@@ -117,7 +119,8 @@ class StimulusItem:
     the design cell, for example ``"high"`` or ``"low"`` frequency, or ``"short"``
     or ``"long"``. ``target_index`` points at the manipulated word within
     ``passage.words``. ``properties`` carries item-level detail such as the target
-    frequency and length, and ``word_zipf`` maps each word index to its Zipf
+    frequency and length, and the ``pair`` label shared by the versions of one
+    frame. ``word_zipf`` maps each word index to its Zipf
     frequency where annotated. ``regions`` lists the annotated multi-word spans,
     each typed by the layer of reading it loads, and ``questions`` the
     comprehension checks tied to them. ``question_position`` is ``"after"`` by
@@ -140,7 +143,11 @@ class StimulusItem:
 
 @dataclass(frozen=True)
 class StimulusSet:
-    """A named set of reading items with its provenance."""
+    """A named set of reading items with its provenance.
+
+    ``items`` holds every item in file order, both members of each pair
+    included. :meth:`presentation_list` chooses the items one participant reads.
+    """
 
     name: str
     language: str
@@ -151,8 +158,68 @@ class StimulusSet:
     items: list[StimulusItem]
 
     def passages(self) -> list[Passage]:
-        """The items' passages, in order, for feeding to a session."""
+        """Every item's passage in file order, both members of each pair included.
+
+        A participant should read one member of each pair, which
+        :meth:`presentation_list` selects.
+        """
         return [item.passage for item in self.items]
+
+    def presentation_list(
+        self, list_number: int, *, seed: int | None = None
+    ) -> list[StimulusItem]:
+        """Return the items one participant reads: one member of each pair, shuffled.
+
+        Items that share a ``pair`` label are versions of one frame, and a
+        frame read twice primes the second reading. With each pair's members
+        ordered by condition, list ``list_number`` takes member
+        ``(k + list_number) mod m`` of the k-th pair in file order, where m is
+        the number of conditions. The conditions rotate across pairs and lists
+        as in a Latin square. Each list shows every frame once, its numbers of
+        items in each condition differ by at most one, and lists 0 to m - 1
+        together show every member once. Items without a ``pair`` appear in
+        every list.
+
+        Parameters
+        ----------
+        list_number:
+            The list to build. It is taken modulo m, so a participant's
+            running number can be passed directly.
+        seed:
+            The seed of the ``random.Random`` that shuffles the list. The same
+            seed gives the same order, and ``None`` gives a different order on
+            each call. A session records the order it presents in its
+            ``session_start`` event.
+
+        Pass the result to :meth:`readsync.session.ReadingSession.run_items`.
+        Raises ``ValueError`` if two members of a pair share a condition or if
+        the pairs do not all have the same conditions.
+        """
+        chosen: list[StimulusItem] = []
+        pairs: dict[str, list[StimulusItem]] = {}
+        for item in self.items:
+            label = item.properties.get("pair")
+            if label is None:
+                chosen.append(item)
+            else:
+                pairs.setdefault(str(label), []).append(item)
+        design: list[str] | None = None
+        # Only pairs advance k, so fillers between pairs cannot shift the
+        # rotation and leave one list with a single condition.
+        for k, (label, members) in enumerate(pairs.items()):
+            ordered = sorted(members, key=lambda member: str(member.condition))
+            conditions = [str(member.condition) for member in ordered]
+            if len(set(conditions)) < len(conditions):
+                raise ValueError(f"pair {label!r} has two members with the same condition")
+            if design is not None and conditions != design:
+                raise ValueError(
+                    f"pair {label!r} has the conditions {conditions}, but earlier pairs "
+                    f"have {design}"
+                )
+            design = conditions
+            chosen.append(ordered[(k + list_number) % len(ordered)])
+        random.Random(seed).shuffle(chosen)
+        return chosen
 
 
 def _string(value: object, what: str, where: str) -> str:

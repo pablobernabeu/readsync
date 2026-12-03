@@ -6,12 +6,13 @@ import importlib.util
 import json
 import string
 import unicodedata
+from collections import Counter
 from pathlib import Path
 from types import ModuleType
 
 import pytest
 
-from readsync.stimuli import StimulusItem, load_passages, load_stimulus_set
+from readsync.stimuli import StimulusItem, StimulusSet, load_passages, load_stimulus_set
 from readsync.text import FixedWidthLayout, Passage, interest_areas
 
 _STIMULI = Path(__file__).resolve().parent.parent / "stimuli"
@@ -164,6 +165,93 @@ def test_load_passages_reads_the_annotated_controlled_set() -> None:
     passages = load_passages(_CONTROLLED)
     assert len(passages) == 30
     assert all(p.words for p in passages)
+
+
+def _ids(items: list[StimulusItem]) -> list[str]:
+    return [item.passage.id for item in items]
+
+
+def _set_of(tmp_path: Path, items: list[dict[str, object]]) -> StimulusSet:
+    path = tmp_path / "set.json"
+    path.write_text(json.dumps({"items": items}), encoding="utf-8")
+    return load_stimulus_set(path)
+
+
+@pytest.mark.parametrize("path", [_CONTROLLED, _LENGTH])
+def test_a_presentation_list_shows_one_member_of_each_pair(path: Path) -> None:
+    stim = load_stimulus_set(path)
+    pairs = sorted({str(item.properties["pair"]) for item in stim.items})
+    shown: list[str] = []
+    for list_number in (0, 1):
+        chosen = stim.presentation_list(list_number, seed=1)
+        assert sorted(str(item.properties["pair"]) for item in chosen) == pairs
+        counts = Counter(item.condition for item in chosen)
+        assert len(counts) == 2 and max(counts.values()) - min(counts.values()) <= 1
+        shown += _ids(chosen)
+    # Across the two lists, every item is read once.
+    assert sorted(shown) == sorted(_ids(stim.items))
+
+
+def test_the_seed_fixes_the_order_and_list_numbers_wrap() -> None:
+    stim = load_stimulus_set(_CONTROLLED)
+    first = _ids(stim.presentation_list(0, seed=7))
+    assert _ids(stim.presentation_list(0, seed=7)) == first
+    assert _ids(stim.presentation_list(2, seed=7)) == first
+    assert _ids(stim.presentation_list(0, seed=8)) != first
+    assert sorted(_ids(stim.presentation_list(0, seed=8))) == sorted(first)
+
+
+def test_list_zero_shows_the_members_the_browser_demo_shows() -> None:
+    # web-demo/public/js/stimuli.js shows the high-frequency member of the
+    # first, third, fifth ... pair and the low-frequency member of the others.
+    stim = load_stimulus_set(_CONTROLLED)
+    pairs = list(dict.fromkeys(str(item.properties["pair"]) for item in stim.items))
+    expected = {(pair, "high" if k % 2 == 0 else "low") for k, pair in enumerate(pairs)}
+    chosen = stim.presentation_list(0, seed=0)
+    assert {(str(item.properties["pair"]), item.condition) for item in chosen} == expected
+
+
+def test_unpaired_items_appear_in_every_list(tmp_path: Path) -> None:
+    # The filler's id equals the pair's label, which must not merge them.
+    stim = _set_of(tmp_path, [
+        {"id": "a1", "text": "one", "pair": "a", "condition": "x"},
+        {"id": "a2", "text": "two", "pair": "a", "condition": "y"},
+        {"id": "a", "text": "filler"},
+    ])
+    assert sorted(_ids(stim.presentation_list(0, seed=0))) == ["a", "a1"]
+    assert sorted(_ids(stim.presentation_list(1, seed=0))) == ["a", "a2"]
+
+
+def test_fillers_between_pairs_leave_the_conditions_balanced(tmp_path: Path) -> None:
+    items: list[dict[str, object]] = []
+    for k in range(6):
+        items += [
+            {"id": f"p{k}h", "text": "high", "pair": f"p{k}", "condition": "high"},
+            {"id": f"p{k}l", "text": "low", "pair": f"p{k}", "condition": "low"},
+            {"id": f"f{k}", "text": "filler"},
+        ]
+    stim = _set_of(tmp_path, items)
+    for list_number in (0, 1):
+        counts = Counter(item.condition for item in stim.presentation_list(list_number))
+        assert counts == {"high": 3, "low": 3, None: 6}
+
+
+@pytest.mark.parametrize(
+    ("conditions", "message"),
+    [
+        ([("a", "x"), ("a", "x")], "pair 'a' has two members with the same condition"),
+        ([("a", "x"), ("a", "y"), ("b", "x"), ("b", "z")], "earlier pairs"),
+    ],
+)
+def test_a_presentation_list_refuses_unmatched_pairs(
+    tmp_path: Path, conditions: list[tuple[str, str]], message: str
+) -> None:
+    stim = _set_of(tmp_path, [
+        {"id": f"i{n}", "text": "word", "pair": pair, "condition": condition}
+        for n, (pair, condition) in enumerate(conditions)
+    ])
+    with pytest.raises(ValueError, match=message):
+        stim.presentation_list(0)
 
 
 def _regions_item(**extra: object) -> dict[str, object]:
