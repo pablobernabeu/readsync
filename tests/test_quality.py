@@ -210,3 +210,52 @@ def test_samples_that_repeat_the_tracker_time_do_not_count_as_received() -> None
     assert passage.sample_loss == report.sample_loss == pytest.approx(1 - 61 / 601, abs=1e-4)
     assert passage.largest_gap == 9.0
     assert passage.observed_rate_hz == report.observed_rate_hz == 6.0
+
+
+def _polled_passage(
+    passage: str, onset: float, seconds: float, step: int
+) -> list[dict[str, object]]:
+    """A passage polled at 144 Hz whose tracker answers every ``step``th poll."""
+    frames = int(seconds * 144)
+    return [
+        {"type": "passage_onset", "t": onset, "passage": passage},
+        *[
+            {
+                "type": "gaze", "t": onset + i / 144, "tracker_t": onset + i / 144,
+                "x": 1.0, "y": 1.0, "valid": True,
+            }
+            for i in range(0, frames + 1, step)
+        ],
+        {"type": "passage_offset", "t": onset + frames / 144, "passage": passage},
+    ]
+
+
+def test_an_expected_rate_below_the_rate_of_new_samples_is_refused() -> None:
+    events = _polled_passage("p1", 0.0, 10.0, 2)  # 72 new samples a second
+    with pytest.raises(ValueError, match="expected_rate_hz=60"):
+        session_quality(events, expected_rate_hz=60)
+    report = session_quality(events, expected_rate_hz=144)
+    assert report.sample_loss == pytest.approx(0.5, abs=0.01)
+
+
+def test_one_passage_is_enough_to_refuse_a_low_rate() -> None:
+    # Across the session, new samples arrive at under 60 Hz, but the first
+    # passage received them at 144 Hz.
+    events = _polled_passage("p1", 0.0, 5.0, 1) + _polled_passage("p2", 10.0, 30.0, 4)
+    with pytest.raises(ValueError, match="'p1'"):
+        session_quality(events, expected_rate_hz=60)
+
+
+def test_frame_jitter_at_the_right_rate_is_not_refused() -> None:
+    # A short passage whose frames ran 1% fast, with the last one early.
+    times = [i / 60.6 for i in range(7)]
+    times[-1] -= 0.004
+    events = [
+        {"type": "passage_onset", "t": 0.0, "passage": "p1"},
+        *[
+            {"type": "gaze", "t": t, "tracker_t": t, "x": 1.0, "y": 1.0, "valid": True}
+            for t in times
+        ],
+        {"type": "passage_offset", "t": times[-1], "passage": "p1"},
+    ]
+    assert session_quality(events, expected_rate_hz=60).sample_loss == 0.0

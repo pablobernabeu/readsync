@@ -101,6 +101,27 @@ def _expected_samples(duration: float, rate_hz: float) -> float:
     return duration * rate_hz + 1.0
 
 
+def _refuse_low_rate(passages: list[PassageQuality], rate_hz: float) -> None:
+    """Raise ``ValueError`` when a passage shows ``rate_hz`` to be too low.
+
+    The loss is clamped at zero, because frame times jitter around the nominal
+    rate, so a rate below the one at which new samples arrived would report no
+    loss whatever was lost. A passage with more new samples than the rate
+    allows shows that the rate is too low. The allowance adds 2% to the rate,
+    for a display that runs slightly fast, and one sample, for the timing of a
+    short passage's first and last frames.
+    """
+    for p in passages:
+        new = p.n_samples - p.n_stale
+        if new > _expected_samples(p.duration, 1.02 * rate_hz) + 1:
+            raise ValueError(
+                f"passage {p.passage!r} received {new} new samples in {p.duration} s, "
+                f"more than expected_rate_hz={rate_hz} allows, so its loss would read "
+                "as zero. Pass the lower of the display's refresh rate and the rate at "
+                "which the tracker delivers new samples."
+            )
+
+
 def _passage_quality(
     passage: str,
     onset: float,
@@ -157,9 +178,14 @@ def session_quality(
     still reported, marked incomplete. ``expected_rate_hz`` must be a positive
     rate when given. The session polls the tracker once per display frame, so
     pass the lower of the display's refresh rate and the rate at which the
-    tracker delivers new samples. For an EyeLink, that is the refresh rate. For
-    a ``WebcamTracker``, it is the lowest of the refresh rate, the tracker's
-    ``max_rate_hz`` and the camera's frame rate.
+    tracker delivers new samples. For an EyeLink that samples faster than the
+    display refreshes, that is the refresh rate. For a ``WebcamTracker``, it is
+    the lowest of the refresh rate, the tracker's ``max_rate_hz`` and the
+    camera's frame rate. A rate below the one at which any passage received new
+    samples raises ``ValueError``, because that passage's loss would otherwise
+    read as zero. Heavy loss can still hide a rate that is too low, since the
+    new samples then arrive more slowly than the true rate, so measure the rate
+    on the display used.
     """
     if expected_rate_hz is not None and expected_rate_hz <= 0:
         raise ValueError("expected_rate_hz must be positive when given")
@@ -213,6 +239,8 @@ def session_quality(
         passages.append(
             _passage_quality(current, onset, gaze, offset=None, expected_rate_hz=expected_rate_hz)
         )
+    if expected_rate_hz is not None:
+        _refuse_low_rate(passages, expected_rate_hz)
     n_samples = sum(p.n_samples for p in passages)
     n_new = sum(p.n_samples - p.n_stale for p in passages)
     invalid = sum(p.n_invalid for p in passages)
