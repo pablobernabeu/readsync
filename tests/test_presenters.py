@@ -321,6 +321,30 @@ def test_escape_stops_the_session_on_every_screen(
     assert presenter._keyboard.script == []
 
 
+@pytest.mark.parametrize("screen", ["passage", "prompt", "question"])
+def test_an_escape_pressed_before_a_screen_does_not_stop_it(
+    screen: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from readsync.stimuli import Question
+    from tests import _fake_psychopy
+
+    _fake_psychopy.install(monkeypatch)
+    presenter = PsychoPyPresenter(size=(800, 600), fullscreen=False)
+    presenter._ensure_window()
+    # The operator pressed Escape during the drift check and still holds it.
+    presenter._keyboard.responses = [_fake_psychopy.KeyPress("escape", 0.1)]
+    key = {"passage": "space", "prompt": "space", "question": "n"}[screen]
+    presenter._keyboard.script = [[_fake_psychopy.KeyPress(key, 0.5)]]
+    if screen == "passage":
+        presenter.start_passage(Passage(id="p", text="hello"), [])
+        assert presenter.tick()[1] is True
+    elif screen == "prompt":
+        presenter.show_prompt("Who left?")
+    else:
+        assert presenter.ask(Question(id="q", text="Was it red?", answer=True)).response is False
+    assert presenter._keyboard.script == []
+
+
 @pytest.mark.parametrize("screen", ["passage", "prompt", "question", "quit"])
 def test_a_key_pressed_and_released_between_two_polls_counts(
     screen: str, monkeypatch: pytest.MonkeyPatch
