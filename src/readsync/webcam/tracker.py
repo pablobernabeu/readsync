@@ -146,7 +146,7 @@ class WebcamTracker:
     estimator:
         The gaze model, behind the :class:`GazeEstimator` protocol.
     camera:
-        The frame source. When ``None``, an :class:`OpenCVCamera` is opened on
+        The frame source. When ``None``, an :class:`OpenCVCamera` is created on
         :meth:`connect`.
     screen_size:
         Display size in pixels, used to scale normalised gaze to the same pixels
@@ -209,13 +209,17 @@ class WebcamTracker:
         self._last_t: float | None = None
 
     def connect(self) -> None:
-        """Open the camera, prepare the estimator and wait for a first frame.
+        """Prepare the estimator, then wait for the camera's first frame.
+
+        The default :class:`OpenCVCamera` opens the device on its first read, so
+        with ``frame_timeout=None`` it opens at the first poll after recording
+        starts.
 
         Raises
         ------
         RuntimeError
-            If the camera gives no frame within ``frame_timeout`` seconds, or if
-            the estimator's ``prepare`` raises it.
+            If the camera gives no frame within ``frame_timeout`` seconds. An
+            error from the estimator's ``prepare`` is passed on unchanged.
         """
         if self._camera is None:  # pragma: no cover - needs a camera
             self._camera = OpenCVCamera(self.device_index)
