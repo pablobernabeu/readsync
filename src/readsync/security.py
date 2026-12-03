@@ -53,10 +53,10 @@ def pseudonymise(identifier: str, *, key: bytes) -> str:
     be linked, while the original identifier cannot be recovered from the
     pseudonym without the key. The identifier is put in Unicode NFC form and
     stripped of surrounding whitespace first, so the same identifier typed on
-    different systems gives the same code. Case is kept, so lower-case
-    identifiers that ignore case, such as email addresses, beforehand. Store the
-    key separately from the data, under stricter access control than the data
-    themselves.
+    different systems gives the same code. Case is kept, so identifiers that
+    should match whatever their case, such as email addresses, must be
+    lower-cased beforehand. Store the key separately from the data, under
+    stricter access control than the data themselves.
     """
     identifier = unicodedata.normalize("NFC", identifier).strip()
     if not identifier:
@@ -180,8 +180,8 @@ class NetworkGuard(AbstractContextManager["NetworkGuard"]):
     telemetry call made by a dependency. DNS lookups, connectionless sends such
     as UDP ``sendto``, connections opened before the guard started, inbound
     connections, child processes and native-code transports are out of its
-    scope. Lab Streaming Layer and the EyeLink link keep working for that
-    reason, because their native libraries open their own sockets. A proxy
+    scope. Lab Streaming Layer and the EyeLink link keep working under the
+    guard, because their native libraries open their own sockets. A proxy
     listening on a loopback address, for example one named in ``HTTPS_PROXY``,
     would let requests leave through it, so pass ``allow_loopback=False`` on a
     machine that runs one. For stronger isolation, run the session on a machine
