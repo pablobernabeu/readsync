@@ -5,12 +5,14 @@ from __future__ import annotations
 import importlib.util
 import json
 import string
+import unicodedata
 from pathlib import Path
 from types import ModuleType
 
 import pytest
 
 from readsync.stimuli import StimulusItem, load_passages, load_stimulus_set
+from readsync.text import FixedWidthLayout, Passage, interest_areas
 
 _STIMULI = Path(__file__).resolve().parent.parent / "stimuli"
 _CONTROLLED = _STIMULI / "controlled_freq_en.json"
@@ -356,7 +358,7 @@ def test_the_browser_demo_uses_the_bundled_frequency_set() -> None:
             "word 0 is 'one' in the text but 'two'",
         ),
         (
-            [{"id": "a", "text": "a – b", "words": [{"index": 1, "text": "—"}]}],
+            [{"id": "a", "text": "a \u2013 b", "words": [{"index": 1, "text": "\u2014"}]}],
             "in the text but",
         ),
         (
@@ -480,14 +482,36 @@ def test_null_question_and_answer_mean_no_question(tmp_path: Path) -> None:
     assert load_stimulus_set(path).items[0].questions == []
 
 
+def test_decomposed_text_and_questions_load_in_nfc_form(tmp_path: Path) -> None:
+    # Text pasted from a PDF or a macOS application is often decomposed (NFD),
+    # which gives each accent a cell of its own in a fixed-width layout.
+    text, question = "Le café était fermé.", "Was the café open?"
+    item = {
+        "id": "a",
+        "text": unicodedata.normalize("NFD", text),
+        "questions": [{"text": unicodedata.normalize("NFD", question), "answer": False}],
+    }
+    path = tmp_path / "set.json"
+    path.write_text(json.dumps({"items": [item]}), encoding="utf-8")
+    nfc_text = unicodedata.normalize("NFC", text)
+    assert load_passages(path)[0].text == nfc_text
+    loaded = load_stimulus_set(path).items[0]
+    assert loaded.passage.text == nfc_text
+    assert loaded.questions[0].text == unicodedata.normalize("NFC", question)
+    layout = FixedWidthLayout()
+    boxes = [(a.x1, a.x2) for a in interest_areas(loaded.passage.words, layout)]
+    nfc_words = Passage(id="a", text=nfc_text).words
+    assert boxes == [(a.x1, a.x2) for a in interest_areas(nfc_words, layout)]
+
+
 def test_frequency_entries_may_name_their_word_in_lookup_form(tmp_path: Path) -> None:
     # Case, punctuation and the Unicode normalisation form may differ from the token.
     words = [
         {"index": 0, "text": "un", "zipf": 6.0},
-        {"index": 1, "text": "café", "zipf": 4.0},
+        {"index": 1, "text": "cafe\u0301", "zipf": 4.0},
         {"index": 2, "text": "noir", "zipf": 3.5},
     ]
-    item = {"id": "a", "text": "Un café “noir”.", "words": words}
+    item = {"id": "a", "text": "Un caf\u00e9 “noir”.", "words": words}
     path = tmp_path / "set.json"
     path.write_text(json.dumps({"items": [item]}), encoding="utf-8")
     assert load_stimulus_set(path).items[0].word_zipf == {0: 6.0, 1: 4.0, 2: 3.5}
@@ -505,7 +529,7 @@ def test_a_text_edited_without_rebuilding_its_frequencies_is_refused(tmp_path: P
 
 @pytest.mark.parametrize(
     ("text", "word"),
-    [("He saw the “river”.", "“river”"), ("Un café noir.", "café")],
+    [("He saw the “river”.", "“river”"), ("Un caf\u00e9 noir.", "cafe\u0301")],
 )
 def test_target_word_matches_with_partial_punctuation_or_another_normal_form(
     tmp_path: Path, text: str, word: str

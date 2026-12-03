@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import re
+
+import pytest
+
 from readsync.text import FixedWidthLayout, Passage, interest_areas, locate, tokenise
 
 
@@ -41,11 +45,45 @@ def test_locate_finds_the_word_under_a_point() -> None:
 
 
 def test_a_word_longer_than_a_line_is_refused() -> None:
-    import pytest
-
-    from readsync.text import FixedWidthLayout, interest_areas, tokenise
-
     with pytest.raises(ValueError, match="fit on a line"):
         interest_areas(
             tokenise("a supercalifragilistic word"), FixedWidthLayout(max_chars_per_line=10)
         )
+
+
+def test_tokenise_marks_words_joined_by_a_no_break_space() -> None:
+    # U+00A0 separates words, like any whitespace, but forbids a line break.
+    assert [w.no_break_before for w in tokenise("10\u00a0km away")] == [False, True, False]
+    assert [w.no_break_before for w in tokenise("a  b")] == [False, False]
+    assert [w.no_break_before for w in tokenise("a\u00a0 b")] == [False, False]
+    assert [w.text for w in tokenise("10\u202fkm")] == ["10", "km"]
+
+
+def _rows(text: str, max_chars: int) -> list[int]:
+    layout = FixedWidthLayout(
+        char_width=10, line_height=30, max_chars_per_line=max_chars, x0=0, y0=0
+    )
+    return [area.y1 // 30 for area in interest_areas(tokenise(text), layout)]
+
+
+def test_words_joined_by_a_no_break_space_wrap_together() -> None:
+    assert _rows("abcdef 10\u00a0km away", 9) == [0, 1, 1, 2]
+    assert _rows("abcdef 10 km away", 9) == [0, 0, 1, 1]
+
+
+def test_a_no_break_run_longer_than_a_line_still_wraps() -> None:
+    assert _rows("aaaa\u00a0bbbb\u00a0cccc", 9) == [0, 0, 1]
+
+
+@pytest.mark.parametrize(
+    ("text", "code_point"),
+    [
+        ("Le cafe\u0301 noir", "U+0301"),  # a combining acute accent, as in NFD text
+        ("co\u00adoperate", "U+00AD"),  # a soft hyphen
+        ("a\u200bb", "U+200B"),  # a zero-width space
+        ("日本", "U+65E5"),  # a wide character
+    ],
+)
+def test_characters_that_do_not_take_one_cell_are_refused(text: str, code_point: str) -> None:
+    with pytest.raises(ValueError, match=re.escape(code_point)):
+        interest_areas(tokenise(text), FixedWidthLayout())

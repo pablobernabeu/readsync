@@ -21,7 +21,8 @@ passage, a duplicate or malformed identifier, a region role other than
 frequency entry naming a word other than the one at its index and a misspelt
 field name. Identifiers may not contain whitespace or ``=``, because they travel
 verbatim in the ``key=value`` marker messages sent to the eye-tracker and the
-EEG stream.
+EEG stream. The text of each passage and question is put in Unicode NFC form, so
+an accented letter is one character, as a fixed-width layout counts it.
 
 The materials are the experimenter's responsibility. A controlled reading study
 needs items matched on length, frequency and other properties. The bundled sets
@@ -68,6 +69,16 @@ def _strip_punctuation(token: str) -> str:
     return token[start:end]
 
 
+def _nfc(text: str) -> str:
+    """``text`` in Unicode NFC form.
+
+    In NFC, an accented letter is one character, as a fixed-width layout
+    counts it. Text copied from a PDF or a macOS application is often
+    decomposed, with each accent as a combining character of its own.
+    """
+    return unicodedata.normalize("NFC", text)
+
+
 def _same_word(annotated: object, token: str) -> bool:
     """Whether an annotation names the token.
 
@@ -76,8 +87,8 @@ def _same_word(annotated: object, token: str) -> bool:
     decomposed ``café`` names a precomposed one. Tokens made only of
     punctuation, such as an en dash and an em dash, must match exactly.
     """
-    a = unicodedata.normalize("NFC", str(annotated)).casefold()
-    t = unicodedata.normalize("NFC", token).casefold()
+    a = _nfc(str(annotated)).casefold()
+    t = _nfc(token).casefold()
     return a == t or _strip_punctuation(a) == _strip_punctuation(t) != ""
 
 
@@ -328,7 +339,7 @@ def _parse_questions(
             )
         question = Question(
             id=_check_id("question", raw.get("id", f"{passage.id}-q{index}"), passage.id),
-            text=_string(raw["text"], f"the text of question {index}", f"item {passage.id!r}"),
+            text=_nfc(_string(raw["text"], f"the text of question {index}", where)),
             answer=answer,
             kind=kind,
             region=str(raw["region"]) if raw.get("region") is not None else None,
@@ -355,7 +366,7 @@ def load_passages(path: str | Path) -> list[Passage]:
     not a non-empty string, so a malformed set is caught before a session starts.
     """
     data = json.loads(Path(path).read_text(encoding="utf-8"))
-    passages = [Passage(id=str(item["id"]), text=item["text"]) for item in _items(data)]
+    passages = [Passage(id=str(item["id"]), text=_nfc(item["text"])) for item in _items(data)]
     _check_passage_ids(passages)
     return passages
 
@@ -455,7 +466,7 @@ def load_stimulus_set(path: str | Path) -> StimulusSet:
     raw_items = _items(data)
     _check_passage_ids([Passage(id=str(item["id"]), text="") for item in raw_items])
     for item in raw_items:
-        passage = Passage(id=str(item["id"]), text=item["text"])
+        passage = Passage(id=str(item["id"]), text=_nfc(item["text"]))
         _check_fields(f"item {passage.id!r}", item, _ITEM_FIELDS, strict=False)
         target = item.get("target") or {}
         properties = {k: v for k, v in target.items() if k != "word_index"}
