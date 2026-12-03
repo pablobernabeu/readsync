@@ -473,6 +473,24 @@ def test_the_demo_shows_another_bundled_set_by_name(
     assert _shown(events) == [item.passage.id for item in chosen]
 
 
+def test_without_options_the_demo_shows_list_0_in_a_new_order_and_records_it(
+    demo: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    orders: list[list[str]] = []
+    for run in ("a", "b"):
+        (tmp_path / run).mkdir()
+        events = _run_main(demo, monkeypatch, tmp_path / run)
+        (start,) = [e for e in events if e["type"] == "session_start"]
+        # Without a seed, planned is the only record of the order shown.
+        assert start["planned"] == _shown(events)
+        orders.append(_shown(events))
+    # List 0 holds the members that the browser demo shows: p01h, p02l, p03h and so on.
+    chosen = load_bundled_set("controlled_freq_en").presentation_list(0)
+    assert set(orders[0]) == set(orders[1]) == {item.passage.id for item in chosen}
+    # Two shuffles of 15 passages agree once in 15! pairs of runs.
+    assert orders[0] != orders[1]
+
+
 def _main_with_a_refused_model(
     demo: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, error: str
 ) -> tuple[Path, list[int]]:

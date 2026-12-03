@@ -666,6 +666,38 @@ def test_the_examples_show_a_list_of_a_bundled_set_in_the_order_of_the_seed(
     assert start["planned"] == [item.passage.id for item in chosen]
 
 
+def test_without_options_webcam_session_shows_list_0_in_a_new_order(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    orders: list[list[str]] = []
+    for run in ("a", "b"):
+        (tmp_path / run).mkdir()
+        events = _run_example("webcam_session.py", monkeypatch, tmp_path / run)
+        (start,) = [e for e in events if e["type"] == "session_start"]
+        orders.append(start["planned"])
+    chosen = load_bundled_set("controlled_freq_en").presentation_list(0)
+    assert set(orders[0]) == set(orders[1]) == {item.passage.id for item in chosen}
+    # Two shuffles of 15 passages agree once in 15! pairs of runs.
+    assert orders[0] != orders[1]
+
+
+def test_without_options_run_session_leaves_the_order_unseeded(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # Six passages have 720 orders, too few to compare two runs, so the list and
+    # the seed that the example asks for are checked instead.
+    calls: list[tuple[int, int | None]] = []
+    original = StimulusSet.presentation_list
+
+    def spy(self: StimulusSet, list_number: int, *, seed: int | None = None) -> list[StimulusItem]:
+        calls.append((list_number, seed))
+        return original(self, list_number, seed=seed)
+
+    monkeypatch.setattr(StimulusSet, "presentation_list", spy)
+    _run_example("run_session.py", monkeypatch, tmp_path)
+    assert calls == [(0, None)]
+
+
 class _Reader(readsync.NullTracker):
     """Looks at the centre of each word of the passage in turn, for three frames each.
 
