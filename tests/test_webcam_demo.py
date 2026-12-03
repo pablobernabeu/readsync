@@ -12,10 +12,10 @@ import hashlib
 import importlib.util
 import math
 import platform
-import re
 import sys
 import time
 from dataclasses import asdict
+from datetime import datetime, timedelta, timezone, tzinfo
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -296,6 +296,9 @@ def test_the_summary_gives_the_share_of_valid_gaze_rows(demo: ModuleType) -> Non
     )
     eighth = [{"type": "gaze", "valid": i == 0} for i in range(8)]
     assert demo._summary(eighth).endswith("(8 gaze rows, 1 trusted, 13%, 0 word entries)")
+    # A session stopped during calibration has no gaze rows.
+    none = [{"type": "session_end"}]
+    assert demo._summary(none).endswith("(0 gaze rows, 0 trusted, 0%, 0 word entries)")
 
 
 def test_each_further_calibration_pose_turns_the_head_the_other_way(demo: ModuleType) -> None:
@@ -316,26 +319,33 @@ def test_the_calibration_instructions_fit_the_window(demo: ModuleType) -> None:
 
 
 class _Capture:
-    """Stands in for ``cv2.VideoCapture``: a camera that gives only 640 by 480 frames."""
+    """Stands in for ``cv2.VideoCapture``, with a camera that changes size when asked.
+
+    It gives 320 by 240 frames until a size is requested and 640 by 480 frames
+    after that, whatever the size requested, as a camera gives the nearest size
+    it supports.
+    """
 
     def __init__(self, index: int) -> None:
-        import cv2
-        import numpy as np
-
-        self._size = {cv2.CAP_PROP_FRAME_WIDTH: 640.0, cv2.CAP_PROP_FRAME_HEIGHT: 480.0}
-        self._frame = np.zeros((480, 640, 3), np.uint8)
+        self._width, self._height = 320, 240
 
     def isOpened(self) -> bool:
         return True
 
     def set(self, prop: int, value: float) -> bool:
+        self._width, self._height = 640, 480
         return True
 
     def get(self, prop: int) -> float:
-        return self._size.get(prop, 0.0)
+        import cv2
+
+        sizes = {cv2.CAP_PROP_FRAME_WIDTH: self._width, cv2.CAP_PROP_FRAME_HEIGHT: self._height}
+        return float(sizes.get(prop, 0))
 
     def read(self) -> tuple[bool, Any]:
-        return True, self._frame.copy()
+        import numpy as np
+
+        return True, np.zeros((self._height, self._width, 3), np.uint8)
 
     def release(self) -> None:
         pass
@@ -404,6 +414,18 @@ def test_each_calibration_records_the_cameras_resolution(
 def test_the_session_start_records_the_software_and_materials(
     demo: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
+    moment = datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone.utc)
+
+    class _Clock(datetime):
+        """A clock stopped at ``moment``, in a local time zone nine hours ahead of UTC."""
+
+        @classmethod
+        def now(cls, tz: tzinfo | None = None) -> datetime:  # type: ignore[override]
+            if tz is not None:
+                return moment.astimezone(tz)
+            return moment.astimezone(timezone(timedelta(hours=9))).replace(tzinfo=None)
+
+    monkeypatch.setattr(demo, "datetime", _Clock)
     events = _run_main(demo, monkeypatch, tmp_path)
     (start,) = [e for e in events if e["type"] == "session_start"]
     assert start["software"] == {
@@ -411,7 +433,7 @@ def test_the_session_start_records_the_software_and_materials(
         "python": platform.python_version(),
         "platform": platform.platform(),
     }
-    assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", start["started_utc"])
+    assert start["started_utc"] == "2026-01-02T03:04:05Z"
     assert start["layout"] == asdict(demo.LAYOUT)
     assert start["passages_sha256"] == {
         "p1": hashlib.sha256(_TEXT.encode("utf-8")).hexdigest()
