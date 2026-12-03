@@ -109,6 +109,26 @@ test("the smoothing starts afresh with each sentence", () => {
   assert.equal(shown.highlighted, 0);
 });
 
+test("a sentence enters its first word, even one with the index last entered", () => {
+  const recorder = reading();
+  show(recorder, 1, signal(...centre(0)));
+  recorder.startSentence("s2", ORIGIN + 1500, wordAt);
+  const shown = show(recorder, 2, signal(...centre(0)));
+  assert.deepEqual(shown.events.filter((e) => e.type === "word_enter"), [
+    { type: "word_enter", t: 2, passage: "s2", word: 0 },
+  ]);
+});
+
+test("during blinks, the dot stays at the last gaze position and is shown as invalid", () => {
+  const recorder = reading();
+  assert.equal(show(recorder, 1, signal(...centre(2))).valid, true);
+  for (const t of [1.1, 1.2, 1.3]) {
+    const shown = show(recorder, t, signal(...centre(4), { openness: BLINK_OPENNESS - 0.01 }));
+    assert.deepEqual(shown.dot, centre(2));
+    assert.equal(shown.valid, false);
+  }
+});
+
 test("a gaze row carries the time at which the camera captured its frame", () => {
   const shown = show(reading(), 1.25, signal(...centre(0)));
   assert.equal(shown.events[0].t, 1.25);
@@ -152,6 +172,14 @@ test("gaze beyond the edge of the window is invalid", () => {
   const shown = show(reading(), 1, signal(1.3, 0.5));
   assert.deepEqual(shown.events, [{ type: "gaze", t: 1, x: 1000, y: 250, valid: false }]);
   assert.equal(shown.note, "your gaze is off the window");
+});
+
+test("gaze beyond the other edges of the window is invalid", () => {
+  for (const [nx, ny] of [[0.5, 1.3], [0.5, -0.2], [-0.1, 0.5]]) {
+    const shown = show(reading(), 1, signal(nx, ny));
+    assert.deepEqual(shown.events.map((e) => [e.type, e.valid]), [["gaze", false]], `${nx}, ${ny}`);
+    assert.equal(shown.note, "your gaze is off the window", `${nx}, ${ny}`);
+  }
 });
 
 // The watchdog's delivery when no frame has arrived since the delivery at since,
