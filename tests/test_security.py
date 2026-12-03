@@ -251,6 +251,54 @@ def test_a_stale_connect_wrapper_does_not_drop_another_patch_of_connect_ex() -> 
     assert socket.socket.connect is original
 
 
+def test_a_patch_that_wraps_a_guard_and_outlives_it_does_not_recurse() -> None:
+    from unittest import mock
+
+    original = socket.socket.connect
+    with NetworkGuard():
+        guarded = socket.socket.connect
+
+        def spy(sock: socket.socket, address: object) -> None:
+            guarded(sock, address)  # calls the method it replaced, as pytest-mock's spy does
+
+        patcher = mock.patch.object(socket.socket, "connect", spy)
+        patcher.start()
+    with _refusing_address() as address:
+        # The spy is still installed when the next guard is entered.
+        with NetworkGuard(), socket.socket() as sock, pytest.raises(ConnectionRefusedError):
+            sock.connect(address)
+        patcher.stop()  # puts the first guard's wrapper back
+        with socket.socket() as sock, pytest.raises(ConnectionRefusedError):
+            sock.connect(address)
+    with NetworkGuard():
+        pass
+    assert socket.socket.connect is original
+
+
+def test_a_patch_left_around_a_stale_wrapper_does_not_recurse() -> None:
+    from unittest import mock
+
+    original, original_ex = socket.socket.connect, socket.socket.connect_ex
+    with NetworkGuard():
+        same = mock.patch.object(socket.socket, "connect", socket.socket.connect)
+        same.start()
+        guarded_ex = socket.socket.connect_ex
+        around = mock.patch.object(
+            socket.socket, "connect_ex", lambda sock, address: guarded_ex(sock, address)
+        )
+        around.start()
+    same.stop()  # undone out of order, while the patch of connect_ex stays
+    with _refusing_address() as address:
+        with NetworkGuard(), socket.socket() as sock:
+            assert sock.connect_ex(address) != 0  # the real connect_ex ran
+        around.stop()  # puts the first guard's connect_ex wrapper back
+        with socket.socket() as sock:
+            assert sock.connect_ex(address) != 0
+    with NetworkGuard():
+        pass
+    assert (socket.socket.connect, socket.socket.connect_ex) == (original, original_ex)
+
+
 def test_pseudonyms_ignore_unicode_form_and_surrounding_whitespace() -> None:
     key = b"k" * 32
     composed = "Jos" + chr(0xE9)  # e with acute accent as one code point

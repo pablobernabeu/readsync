@@ -18,8 +18,9 @@ import ipaddress
 import socket
 import threading
 import unicodedata
+import weakref
 from contextlib import AbstractContextManager
-from types import TracebackType
+from types import FunctionType, TracebackType
 from typing import Any
 
 from cryptography.fernet import Fernet, InvalidToken
@@ -139,7 +140,11 @@ def _is_loopback(host: str) -> bool:
 # guards may overlap in any order, including across threads.
 _GUARD_LOCK = threading.Lock()
 _ACTIVE_GUARDS: list[NetworkGuard] = []
-_SAVED_METHODS: tuple[Any, Any] | None = None
+# The wrappers installed by the active guards, by method name.
+_INSTALLED: dict[str, Any] = {}
+# Each wrapper made by _wrap, with the method it calls. Only a wrapper that is
+# still referenced somewhere can be installed again, so the keys are weak.
+_WRAPPED: weakref.WeakKeyDictionary[Any, Any] = weakref.WeakKeyDictionary()
 
 
 def _blocked(address: Any) -> bool:
@@ -147,22 +152,30 @@ def _blocked(address: Any) -> bool:
     return any(not guard._permitted(address) for guard in list(_ACTIVE_GUARDS))
 
 
-def _guarded_connect(sock: socket.socket, address: Any) -> None:
-    if _blocked(address):
-        raise OfflineViolation(
-            f"network connection to {address!r} blocked during an offline session"
-        )
-    assert _SAVED_METHODS is not None
-    _SAVED_METHODS[0](sock, address)
+def _wrap(method: Any) -> Any:
+    """Return a wrapper of the socket method ``method`` that raises
+    :class:`OfflineViolation` for a connection that an active guard refuses and
+    passes any other to ``method``.
 
+    Each wrapper calls the method that was installed when it was made, so it
+    never calls itself, not even through another library's patch that wraps it.
+    A wrapper of ours can be found installed when another patch replaced it and
+    was undone after the last guard exited. It is then replaced by the method
+    it calls, so that wrappers do not pile up.
+    """
+    # Only a plain function can be one of the wrappers made here.
+    if isinstance(method, FunctionType) and method in _WRAPPED:
+        method = _WRAPPED[method]
 
-def _guarded_connect_ex(sock: socket.socket, address: Any) -> int:
-    if _blocked(address):
-        raise OfflineViolation(
-            f"network connection to {address!r} blocked during an offline session"
-        )
-    assert _SAVED_METHODS is not None
-    return int(_SAVED_METHODS[1](sock, address))
+    def guarded(sock: socket.socket, address: Any) -> Any:
+        if _blocked(address):
+            raise OfflineViolation(
+                f"network connection to {address!r} blocked during an offline session"
+            )
+        return method(sock, address)
+
+    _WRAPPED[guarded] = method
+    return guarded
 
 
 class NetworkGuard(AbstractContextManager["NetworkGuard"]):
@@ -202,23 +215,11 @@ class NetworkGuard(AbstractContextManager["NetworkGuard"]):
         return _is_loopback(host)
 
     def __enter__(self) -> NetworkGuard:
-        global _SAVED_METHODS
         with _GUARD_LOCK:
             if not _ACTIVE_GUARDS:
-                connect, connect_ex = socket.socket.connect, socket.socket.connect_ex
-                # A wrapper of ours is still installed if another patch replaced
-                # it and was undone after the last guard exited. Keep the method
-                # saved before it, because a wrapper saved as the original would
-                # call itself. Another patch can affect either method alone, so
-                # each is checked on its own.
-                if _SAVED_METHODS is not None:
-                    if connect is _guarded_connect:
-                        connect = _SAVED_METHODS[0]
-                    if connect_ex is _guarded_connect_ex:
-                        connect_ex = _SAVED_METHODS[1]
-                _SAVED_METHODS = (connect, connect_ex)
-                socket.socket.connect = _guarded_connect  # type: ignore[method-assign,assignment]
-                socket.socket.connect_ex = _guarded_connect_ex  # type: ignore[method-assign,assignment]
+                for name in ("connect", "connect_ex"):
+                    _INSTALLED[name] = _wrap(getattr(socket.socket, name))
+                    setattr(socket.socket, name, _INSTALLED[name])
             _ACTIVE_GUARDS.append(self)
         return self
 
@@ -228,13 +229,12 @@ class NetworkGuard(AbstractContextManager["NetworkGuard"]):
         exc: BaseException | None,
         tb: TracebackType | None,
     ) -> None:
-        global _SAVED_METHODS
         with _GUARD_LOCK:
             _ACTIVE_GUARDS.remove(self)
-            if not _ACTIVE_GUARDS and _SAVED_METHODS is not None:
-                # Restore only if nothing else has replaced the methods since,
-                # so another library's patch is never overwritten.
-                if socket.socket.connect is _guarded_connect:
-                    socket.socket.connect = _SAVED_METHODS[0]  # type: ignore[method-assign]
-                if socket.socket.connect_ex is _guarded_connect_ex:
-                    socket.socket.connect_ex = _SAVED_METHODS[1]  # type: ignore[method-assign]
+            if not _ACTIVE_GUARDS:
+                for name, wrapper in _INSTALLED.items():
+                    # Restore only if nothing else has replaced the method
+                    # since, so another library's patch is never overwritten.
+                    if getattr(socket.socket, name) is wrapper:
+                        setattr(socket.socket, name, _WRAPPED[wrapper])
+                _INSTALLED.clear()
