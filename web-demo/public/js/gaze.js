@@ -71,11 +71,11 @@ export function signalsFromResult(result) {
 }
 
 // Twelve design terms: a second-order polynomial in the iris feature, linear head
-// yaw and pitch, and the products of head pose with the iris feature. The pose-by-
-// feature products let head pose change the feature's gain, not only add an offset.
-// That is what a still-head calibration held at two poses needs in order to fit
-// both poses instead of averaging them. There are no roll terms, so head roll
-// while reading adds error (see readsync.webcam.gaze).
+// yaw and pitch, and the products of head pose with the iris feature. The products
+// let head pose change the gain of the feature as well as add an offset. Without
+// them, a calibration that holds the head still at each of two poses would have to
+// fit both poses with one gain. There are no roll terms, so head roll while reading
+// adds error (see readsync.webcam.gaze).
 function design(s) {
   const { fx, fy, yaw, pitch } = s;
   return [
