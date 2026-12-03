@@ -22,6 +22,7 @@ __all__ = [
     "DEFAULT_TRIGGER_CODES",
     "TRIGGER_KEYWORD",
     "EyeLinkMarkerSink",
+    "LSLCodeSink",
     "LSLMarkerSink",
     "Marker",
     "MarkerSink",
@@ -204,8 +205,14 @@ class LSLMarkerSink:
     The sink keeps working under ``NetworkGuard`` because ``pylsl`` binds the
     native ``liblsl`` library, whose sockets bypass the Python socket layer
     that the guard patches. ``pylsl`` is imported only when a sink is created,
-    so this module imports without it.
+    so this module imports without it. The stream carries each marker's text,
+    as :meth:`Marker.message` gives it, and :class:`LSLCodeSink` sends the
+    trigger codes on a stream of their own.
     """
+
+    # A class attribute, so that LSLCodeSink opens the same kind of stream for
+    # integers.
+    _channel_format = "string"
 
     def __init__(self, *, stream_name: str = "readsync-markers") -> None:
         self.stream_name = stream_name
@@ -216,7 +223,7 @@ class LSLMarkerSink:
                 "pylsl is not installed. Install the 'lsl' extra to send EEG "
                 "markers, or use NullMarkerSink."
             ) from exc
-        info = StreamInfo(stream_name, "Markers", 1, 0, "string", stream_name)
+        info = StreamInfo(stream_name, "Markers", 1, 0, self._channel_format, stream_name)
         self._outlet: Any = StreamOutlet(info)
 
     def wait_for_recorder(self, timeout: float) -> bool:
@@ -229,6 +236,29 @@ class LSLMarkerSink:
 
     def send(self, marker: Marker) -> None:
         self._outlet.push_sample([marker.message()])
+
+
+class LSLCodeSink(LSLMarkerSink):
+    """Send the trigger codes of coded markers on a Lab Streaming Layer stream.
+
+    The stream, named ``readsync-codes`` by default, carries one ``int32``
+    sample for each marker that has a trigger code and nothing for the others,
+    so an EEG recorded through Lab Streaming Layer holds the same codes as the
+    EyeLink's ``TRIGGER`` messages. Use it beside :class:`LSLMarkerSink`, whose
+    stream keeps each marker's text, and call :meth:`wait_for_recorder` on
+    both. EEGLAB's XDF importer turns every marker stream into events, and
+    EYE-EEG reads every run of digits in a text event as a code, so leave the
+    text stream out of an EEGLAB import by naming it in ``exclude_markerstreams``.
+    """
+
+    _channel_format = "int32"
+
+    def __init__(self, *, stream_name: str = "readsync-codes") -> None:
+        super().__init__(stream_name=stream_name)
+
+    def send(self, marker: Marker) -> None:
+        if marker.code is not None:
+            self._outlet.push_sample([marker.code])
 
 
 class EyeLinkMarkerSink:
