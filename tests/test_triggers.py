@@ -37,6 +37,7 @@ from readsync.markers import (
 )
 from readsync.security import NetworkGuard, new_data_key
 from readsync.session import HeadlessPresenter, ReadingSession
+from readsync.stimuli import Question, StimulusItem
 from readsync.storage import EventLog
 from readsync.text import Passage
 from readsync.trackers import NullTracker
@@ -75,6 +76,25 @@ class _Tracker:
 
     def send_message(self, text: str) -> None:
         self.calls.append(("msg", text, time.perf_counter()))
+
+
+class _RecordingTracker(NullTracker):
+    """A NullTracker that records each message and the start and end of each recording block."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.lines: list[str] = []
+
+    def start_recording(self) -> None:
+        self.lines.append("START")
+        super().start_recording()
+
+    def stop_recording(self) -> None:
+        self.lines.append("END")
+        super().stop_recording()
+
+    def send_message(self, text: str) -> None:
+        self.lines.append(text)
 
 
 def _values(calls: Calls) -> list[object]:
@@ -417,6 +437,34 @@ def test_a_session_sends_its_codes_to_the_eyelink_and_the_port(tmp_path: Path) -
     read = [int(code) for line in messages for _, code in _EYE_EEG.findall(line)]
     pulses = [value for kind, value, _ in calls if kind == "set" and value != 0]
     assert read == pulses == [10, 11, 10, 11]
+
+
+def test_only_the_passage_codes_fall_inside_a_recording_block(tmp_path: Path) -> None:
+    tracker = _RecordingTracker()
+    ReadingSession(
+        participant="p",
+        tracker=tracker,
+        presenter=HeadlessPresenter(seconds_per_passage=0.1, scripted_responses={"q1": True}),
+        log=EventLog(tmp_path / "s.log", key=new_data_key()),
+        marker_sink=EyeLinkMarkerSink(tracker),
+    ).run_items([
+        StimulusItem(
+            passage=Passage(id="p1", text="a"),
+            questions=[Question(id="q1", text="?", answer=True)],
+            question_position="before",
+        )
+    ])
+    codes: list[tuple[str, bool]] = []
+    recording = False
+    for line in tracker.lines:
+        if line in ("START", "END"):
+            recording = line == "START"
+        elif line.startswith(TRIGGER_KEYWORD):
+            codes.append((line, recording))
+    # mne.io.read_raw_eyelink keeps only the messages inside recording blocks.
+    assert codes == [
+        ("TRIGGER 20", False), ("TRIGGER 10", True), ("TRIGGER 11", True), ("TRIGGER 30", False),
+    ]
 
 
 def test_the_trigger_names_are_exported_by_the_package() -> None:
