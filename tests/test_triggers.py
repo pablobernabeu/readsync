@@ -270,6 +270,22 @@ def test_the_ttl_sink_rests_the_lines_when_a_pulse_is_interrupted(
     assert _values(port.calls) == [0, 10, 0]
 
 
+def test_the_ttl_sink_rests_the_lines_when_setting_the_code_fails() -> None:
+    class _FailingPort(_Port):
+        """A port whose write of a code reaches the lines and then raises."""
+
+        def setData(self, data: int) -> None:
+            super().setData(data)
+            if data:
+                raise OSError("the trigger box did not acknowledge the write")
+
+    port = _FailingPort()
+    sink = TTLMarkerSink(port, pulse_s=0.002)
+    with pytest.raises(OSError, match="did not acknowledge"):
+        sink.send(Marker("passage_onset", 0.0, {"passage": "p1"}, code=10))
+    assert _values(port.calls) == [0, 10, 0]
+
+
 @pytest.mark.parametrize(
     "pulse_s", [0, -0.01, 1, 10, float("nan"), float("inf"), True, "0.01", None]
 )

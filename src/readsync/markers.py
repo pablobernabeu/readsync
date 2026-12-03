@@ -288,8 +288,8 @@ class TTLMarkerSink:
     cannot be written fails before the session starts. For each marker with a
     code, the sink waits until the lines have rested at 0 for at least
     ``pulse_s`` seconds, sets them to the code, holds them for at least
-    ``pulse_s`` and sets them back to 0, even when the wait is interrupted. A
-    marker without a code sends nothing.
+    ``pulse_s`` and sets them back to 0, even when setting the code fails or the
+    wait is interrupted. A marker without a code sends nothing.
 
     The sink waits in the session's thread, so each coded marker holds up the
     display loop by about ``pulse_s``. In a :class:`MultiMarkerSink`, it must
@@ -331,8 +331,10 @@ class TTLMarkerSink:
         if marker.code is None:
             return
         _wait_until(self._ready_at)
-        self._port.setData(marker.code)
         try:
+            # Inside the try, so that the lines return to rest when the write
+            # fails or is interrupted after it has changed them.
+            self._port.setData(marker.code)
             _wait_until(time.perf_counter() + self._pulse_s)
         finally:
             self._port.setData(0)
