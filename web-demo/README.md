@@ -37,6 +37,8 @@ firebase emulators:start --only hosting   # or: firebase serve --only hosting
 
 Then open the printed `http://localhost` address. `localhost` is a secure context, so the browser allows camera access there. Another static server will run the demo if it serves `.mjs` as JavaScript and `.wasm` as `application/wasm`, but only the Firebase emulator and `firebase serve` apply the security headers.
 
+The Node tests cover the modules in `public/js` and check that `app.js` links to every name it imports. How `app.js` uses those modules on the page, such as switching the camera off at the end and stamping each frame with its capture time, is checked only by hand in a browser.
+
 ## Deploy to Firebase Hosting
 
 The site is static. It has no Cloud Functions, database or server-side storage.
@@ -69,6 +71,7 @@ web-demo/
   test/gaze.test.mjs             Node tests of the gaze maths
   test/record.test.mjs           Node tests of what the reading stage records
   test/camera.test.mjs           Node tests of the camera helpers
+  test/app.test.mjs              Node test that app.js links to the names it imports
   test/make_parity_fixture.py    writes the parity fixture from the Python code
   test/fixtures/parity.json      the parity fixture
   firebase.json, .firebaserc, package.json
