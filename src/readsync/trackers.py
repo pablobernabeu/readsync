@@ -492,8 +492,11 @@ class EyeLinkTracker:
     def _command(self, command: str) -> None:
         """Send a configuration command, or raise ``RuntimeError`` if it is refused."""
         result = self._link.sendCommand(command)
-        # 0 is pylink's OK_RESULT. Any other result is the tracker's error code,
-        # so the setting did not take effect.
+        # sendCommand() returns the command's result. pylink documents 0,
+        # OK_RESULT, as the result of a command that succeeded, under
+        # commandResult(), so any other result means that the setting may not
+        # have taken effect. Which result a tracker gives for a setting it
+        # refuses has not been checked.
         if result != 0:
             raise RuntimeError(f"the EyeLink refused {command!r} (result {result})")
 
