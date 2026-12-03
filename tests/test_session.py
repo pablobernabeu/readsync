@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from readsync.markers import Marker, NullMarkerSink
 from readsync.security import new_data_key
 from readsync.session import HeadlessPresenter, ReadingSession
@@ -333,8 +335,6 @@ def test_session_events_carry_the_session_clock_and_a_completion_status(
 
 
 def test_a_crashed_session_is_closed_as_aborted(tmp_path: Path) -> None:
-    import pytest
-
     class _Failing(HeadlessPresenter):
         def tick(self) -> tuple[float, bool]:
             raise RuntimeError("display lost")
@@ -365,8 +365,6 @@ def test_session_start_names_the_session_and_its_plan(tmp_path: Path) -> None:
 
 
 def test_a_log_that_already_holds_a_session_is_refused(tmp_path: Path) -> None:
-    import pytest
-
     log = EventLog(tmp_path / "s.log", key=new_data_key())
     log.append({"type": "note"})
     session = ReadingSession(
@@ -462,8 +460,6 @@ def test_an_escalated_drift_check_logs_the_calibration_even_if_its_message_repea
 
 
 def test_a_tracker_frame_that_differs_from_the_window_is_refused(tmp_path: Path) -> None:
-    import pytest
-
     class _Framed(NullTracker):
         screen_size = (1920, 1080)
 
@@ -493,8 +489,6 @@ class _Recorder(NullTracker):
 
 
 def test_a_passage_that_does_not_fit_fails_before_the_tracker_connects(tmp_path: Path) -> None:
-    import pytest
-
     class _Windowed(HeadlessPresenter):
         size = (400, 300)
 
@@ -512,8 +506,6 @@ def test_a_passage_that_does_not_fit_fails_before_the_tracker_connects(tmp_path:
 
 
 def test_the_tracker_is_closed_when_the_log_cannot_be_synced(tmp_path: Path) -> None:
-    import pytest
-
     class _FailingLog(EventLog):
         def sync(self) -> None:
             raise OSError("disk full")
