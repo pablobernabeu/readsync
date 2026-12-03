@@ -305,8 +305,9 @@ class ReadingSession:
         draws each word at the matching position, so the on-screen geometry and
         the analysis interest areas agree.
     setup:
-        The physical set-up, recorded with ``session_start``. Anything other
-        than a :class:`SetupRecord` raises ``TypeError``.
+        The physical set-up, recorded with ``session_start`` when given. A
+        value that is neither ``None`` nor a :class:`SetupRecord` raises
+        ``TypeError``.
     offline:
         When true (the default), the run is wrapped in a ``NetworkGuard``.
     """
@@ -342,7 +343,9 @@ class ReadingSession:
         # A mapping could carry free-form notes about a participant into the
         # unencrypted CSV export, so only the closed record is accepted.
         if setup is not None and not isinstance(setup, SetupRecord):
-            raise TypeError(f"setup must be a SetupRecord, got a {type(setup).__name__}")
+            raise TypeError(
+                f"setup must be a SetupRecord or None, got an object of type {type(setup).__name__}"
+            )
         self.setup = setup
         self.offline = offline
         self._last_calibration: str | None = None

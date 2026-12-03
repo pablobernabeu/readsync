@@ -195,7 +195,7 @@ def test_a_head_support_of_sixty_characters_is_accepted() -> None:
 def test_a_setup_that_is_not_a_setup_record_is_refused(tmp_path: Path) -> None:
     # A mapping could carry free-form notes about a participant into the
     # unencrypted CSV export.
-    with pytest.raises(TypeError, match="SetupRecord"):
+    with pytest.raises(TypeError, match="SetupRecord or None, got an object of type dict$"):
         ReadingSession(
             participant="p",
             tracker=NullTracker(),
