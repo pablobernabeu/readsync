@@ -239,13 +239,13 @@ class StimulusSet:
 
 
 def _string(value: object, what: str, where: str) -> str:
-    """Return ``value`` if it is a non-empty JSON string.
+    """Return ``value`` if it is a JSON string that is not blank.
 
     ``str()`` would turn a null, which spreadsheet exports write for an empty
     cell, into the text ``'None'``.
     """
     if not isinstance(value, str) or not value.strip():
-        raise ValueError(f"{where}: {what} must be a non-empty string, got {value!r}")
+        raise ValueError(f"{where}: {what} must be a string that is not blank, got {value!r}")
     return value
 
 
@@ -313,7 +313,7 @@ def _items(data: Any) -> list[dict[str, Any]]:
     """Pull the item list from either a metadata object or a bare list.
 
     Each item must be an object whose ``id`` is a string or an integer and
-    whose ``text`` is a non-empty string.
+    whose ``text`` is a string that is not blank.
     """
     if isinstance(data, dict):
         raw = data.get("items", data.get("passages"))
@@ -475,11 +475,16 @@ def _parse_questions(
 def load_passages(path: str | Path) -> list[Passage]:
     """Read a stimulus file and return its passages in order.
 
-    Accepts the full annotated format and the simpler list or ``passages`` forms.
+    Accepts the full annotated format and the simpler list or ``passages`` forms,
+    and reads only each item's ``id`` and ``text``. Both members of each matched
+    pair are returned, and :meth:`StimulusSet.presentation_list` selects the
+    items one participant reads.
+
     Raises ``FileNotFoundError`` if the file is absent. Raises ``ValueError`` if
-    an item lacks an ``id`` or ``text``, if an ``id`` is not a string or an
-    integer, is repeated or would corrupt marker messages, or if a ``text`` is
-    not a non-empty string, so a malformed set is caught before a session starts.
+    an item lacks an ``id`` or a ``text`` or if a ``text`` is blank or not a
+    string. It also raises ``ValueError`` for an ``id`` that is neither a string
+    nor an integer, that is repeated or that would corrupt marker messages. A
+    malformed set is thus caught before a session starts.
     """
     data = json.loads(Path(path).read_text(encoding="utf-8"))
     passages = [Passage(id=str(item["id"]), text=_nfc(item["text"])) for item in _items(data)]
