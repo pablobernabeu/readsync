@@ -124,6 +124,22 @@ def test_write_key_file_needs_an_existing_folder(tmp_path: Path) -> None:
     assert not (tmp_path / "keys").exists()
 
 
+def test_write_key_file_commits_the_key_to_disk(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "study.key"
+    synced: list[bytes] = []  # what the file held at each fsync
+    real_fsync = os.fsync
+
+    def fsync(fd: int) -> None:
+        synced.append(path.read_bytes())
+        real_fsync(fd)
+
+    monkeypatch.setattr(os, "fsync", fsync)
+    write_key_file(path)
+    assert synced == [path.read_bytes()]
+
+
 def test_read_key_file_returns_the_key_without_the_whitespace_around_it(tmp_path: Path) -> None:
     key = new_data_key()
     path = tmp_path / "study.key"

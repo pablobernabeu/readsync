@@ -89,13 +89,14 @@ def new_data_key() -> bytes:
 def write_key_file(path: str | Path) -> Path:
     """Write a new key from :func:`new_data_key` to a new file and return its path.
 
-    Replacing a key would leave the logs encrypted under it unreadable, so the
-    file is created only if nothing exists at ``path``, not even a link. On
-    systems with POSIX permissions, such as Linux and macOS, only the file's
-    owner can read and write it. Windows has no such permissions, and the file
-    takes those of its folder, so keep it in a folder that only its owner can
-    open. The key is followed by a newline, which :func:`read_key_file`
-    removes.
+    Replacing a key, or losing it, would leave the logs encrypted under it
+    unreadable. The file is therefore created only if nothing exists at
+    ``path``, not even a link, and the key is committed to the disk before the
+    function returns. On systems with POSIX permissions, such as Linux and
+    macOS, only the file's owner can read and write it. Windows has no such
+    permissions, and the file takes those of its folder, so keep it in a folder
+    that only its owner can open. The key is followed by a newline, which
+    :func:`read_key_file` removes.
 
     Parameters
     ----------
@@ -116,6 +117,8 @@ def write_key_file(path: str | Path) -> Path:
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
     with os.fdopen(os.open(out, flags, 0o600), "wb") as fh:
         fh.write(new_data_key() + b"\n")
+        fh.flush()
+        os.fsync(fh.fileno())
     return out
 
 
