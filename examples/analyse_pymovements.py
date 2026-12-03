@@ -112,9 +112,12 @@ def reading_measures(
         (1 ms at 1000 Hz). ``FFD`` and ``FPRT`` are 0 for a word first fixated
         after a word to its right, and ``skipped`` marks a word never fixated,
         so first-pass skipping is ``FPF == 0``. The landing position ``LP``
-        counts letters from 1 and is 0 for a word never fixated. With
-        ``spaces="split"``, it is empty when the word's first fixation fell on
-        a space.
+        is the letter, counted from 1, under the word's first fixation in any
+        pass. A word first fixated after a word to its right can therefore
+        have an ``LP`` although its ``FFD`` is 0, so first-pass landing
+        positions need ``FPF == 1``. ``LP`` is 0 for a word never fixated and,
+        with ``spaces="split"``, null when the word's first fixation fell on a
+        space.
 
     Raises
     ------
