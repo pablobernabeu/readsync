@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import csv
+import socket
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
 from readsync.export import log_to_csv
 from readsync.markers import Marker, NullMarkerSink
-from readsync.security import new_data_key
+from readsync.security import OfflineViolation, new_data_key
 from readsync.session import HeadlessPresenter, ReadingSession
 from readsync.stimuli import Question, StimulusItem
 from readsync.storage import EventLog
@@ -45,18 +47,59 @@ def test_headless_session_records_an_auditable_log(tmp_path: Path) -> None:
     assert any(e["type"] == "word_enter" for e in events)
 
 
-def test_session_can_run_without_the_offline_guard(tmp_path: Path) -> None:
-    key = new_data_key()
-    log = EventLog(tmp_path / "s.log", key=key)
+class _Dialling(NullTracker):
+    """Opens an outbound connection when recording starts, as a telemetry call might."""
+
+    def start_recording(self) -> None:
+        super().start_recording()
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.connect(("192.0.2.1", 80))  # TEST-NET-1, reserved for documentation
+
+
+def _dialling_session(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, **options: bool
+) -> tuple[ReadingSession, list[object]]:
+    # The real transport is replaced, so a session that has lost its guard
+    # fails at once and never reaches the network.
+    dialled: list[object] = []
+    monkeypatch.setattr(socket.socket, "connect", lambda sock, address: dialled.append(address))
     session = ReadingSession(
         participant="p-anon-02",
-        tracker=NullTracker(),
-        presenter=HeadlessPresenter(seconds_per_passage=0.2),
-        log=log,
-        offline=False,
+        tracker=_Dialling(),
+        presenter=HeadlessPresenter(seconds_per_passage=0.1),
+        log=EventLog(tmp_path / "s.log", key=new_data_key()),
+        **options,
     )
-    result = session.run([Passage(id="p1", text="hello world")])
-    assert result.n_events == len(log)
+    return session, dialled
+
+
+@pytest.mark.parametrize(
+    "start",
+    [
+        lambda session: session.run([Passage(id="p1", text="a")]),
+        lambda session: session.run_items([StimulusItem(passage=Passage(id="p1", text="a"))]),
+    ],
+    ids=["run", "run_items"],
+)
+def test_a_session_blocks_outbound_connections_by_default(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    start: Callable[[ReadingSession], object],
+) -> None:
+    session, dialled = _dialling_session(tmp_path, monkeypatch)
+    with pytest.raises(OfflineViolation):
+        start(session)
+    assert dialled == []
+    end = session.log.events()[-1]
+    assert (end["status"], end["exception"]) == ("aborted", "OfflineViolation")
+
+
+def test_a_session_can_run_without_the_offline_guard(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    session, dialled = _dialling_session(tmp_path, monkeypatch, offline=False)
+    session.run([Passage(id="p1", text="a")])
+    assert dialled == [("192.0.2.1", 80)]
 
 
 class _CheckedTracker(NullTracker):
