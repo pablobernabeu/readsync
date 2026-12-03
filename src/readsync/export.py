@@ -16,7 +16,7 @@ import csv
 import dataclasses
 import hashlib
 import json
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -52,24 +52,28 @@ def _cell(value: Any) -> Any:
 
 
 def events_to_csv(
-    events: Sequence[dict[str, Any]], path: str | Path, *, include_start_time: bool = False
+    events: Iterable[dict[str, Any]], path: str | Path, *, include_start_time: bool = False
 ) -> Path:
-    """Write a list of event dicts to a CSV, one row per event, and return the path.
+    """Write event dicts to a CSV, one row per event, and return the path.
 
-    The CSV is not encrypted, so a ``started_utc`` field is left out of every
-    event unless ``include_start_time`` is true. ``session_start`` uses it for
-    the date and time of the session, which could let anyone who knows when a
-    participant came pick out their session.
+    ``events`` is read once, so it can be a generator. Because the CSV is not
+    encrypted, a ``started_utc`` field is left out of every event unless
+    ``include_start_time`` is true. ``session_start`` uses it for the date and
+    time of the session, which could let anyone who knows when a participant
+    came pick out their session.
     """
-    if not include_start_time:
-        events = [{k: v for k, v in event.items() if k != "started_utc"} for event in events]
+    # The columns and the rows both come from this one reading of the events.
+    rows = [
+        {k: v for k, v in event.items() if include_start_time or k != "started_utc"}
+        for event in events
+    ]
     out = Path(path)
     out.parent.mkdir(parents=True, exist_ok=True)
-    cols = _columns(events)
+    cols = _columns(rows)
     with out.open("w", newline="", encoding="utf-8") as fh:
         writer = csv.DictWriter(fh, fieldnames=cols, extrasaction="ignore")
         writer.writeheader()
-        writer.writerows({k: _cell(v) for k, v in event.items()} for event in events)
+        writer.writerows({k: _cell(v) for k, v in row.items()} for row in rows)
     return out
 
 
@@ -85,7 +89,7 @@ def log_to_csv(log: EventLog, path: str | Path, *, include_start_time: bool = Fa
 
 
 def _layout_from_log(
-    items: Sequence[StimulusItem | Passage], layout: FixedWidthLayout | None, log: EventLog
+    items: Iterable[StimulusItem | Passage], layout: FixedWidthLayout | None, log: EventLog
 ) -> FixedWidthLayout:
     """Return the layout that ``log`` records, once ``layout``, where given, and
     the text of every passage in ``items`` have been checked against the log."""
@@ -135,7 +139,7 @@ def _layout_from_log(
 
 
 def interest_area_rows(
-    items: Sequence[StimulusItem | Passage],
+    items: Iterable[StimulusItem | Passage],
     layout: FixedWidthLayout | None = None,
     *,
     log: EventLog | None = None,
@@ -155,8 +159,11 @@ def interest_area_rows(
 
     Words outside every annotated region have empty region fields, and a word
     inside several overlapping regions lists them all, joined by ``|`` in
-    annotation order. ``line`` counts from 0, as ``word`` does.
+    annotation order. ``line`` counts from 0, as ``word`` does. ``items`` is
+    read once, so it can be a generator.
     """
+    # The check against the log and the rows both need every item.
+    items = list(items)
     if log is not None:
         layout = _layout_from_log(items, layout, log)
     layout = layout if layout is not None else FixedWidthLayout()
@@ -185,7 +192,7 @@ def interest_area_rows(
 
 
 def interest_areas_to_csv(
-    items: Sequence[StimulusItem | Passage],
+    items: Iterable[StimulusItem | Passage],
     path: str | Path,
     layout: FixedWidthLayout | None = None,
     *,
@@ -193,8 +200,8 @@ def interest_areas_to_csv(
 ) -> Path:
     """Write the word interest areas of ``items`` to a CSV and return the path.
 
-    ``layout`` and ``log`` are as for :func:`interest_area_rows`, and the file
-    is written only once every check has passed.
+    ``items``, ``layout`` and ``log`` are as for :func:`interest_area_rows`, and
+    the file is written only once every check has passed.
     """
     rows = interest_area_rows(items, layout, log=log)
     out = Path(path)

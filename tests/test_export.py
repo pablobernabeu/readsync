@@ -245,3 +245,22 @@ def test_interest_areas_refuse_a_log_that_fails_verification(tmp_path: Path) -> 
     log.path.write_bytes(b"\n".join([lines[0], lines[2], lines[1]]) + b"\n")
     with pytest.raises(IntegrityError):
         interest_area_rows([passage], log=log)
+
+
+def test_a_generator_gives_the_same_rows_as_a_list(tmp_path: Path) -> None:
+    from readsync.export import interest_area_rows, interest_areas_to_csv
+
+    passages = [Passage(id="p1", text="The cat"), Passage(id="p2", text="A dog ran")]
+    log = _session_log(tmp_path / "s.log", FixedWidthLayout(), passages)
+    rows = interest_area_rows(passages, log=log)
+    assert interest_area_rows((p for p in passages), log=log) == rows
+    by_list = interest_areas_to_csv(passages, tmp_path / "list.csv", log=log)
+    by_generator = interest_areas_to_csv((p for p in passages), tmp_path / "gen.csv", log=log)
+    assert by_generator.read_text() == by_list.read_text()
+    events = [{"type": "session_start", "started_utc": "2026-12-03T09:15:00Z"}, {"type": "gaze"}]
+    for include in (False, True):
+        by_list = events_to_csv(events, tmp_path / "list.csv", include_start_time=include)
+        by_generator = events_to_csv(
+            (event for event in events), tmp_path / "gen.csv", include_start_time=include
+        )
+        assert by_generator.read_text() == by_list.read_text()
