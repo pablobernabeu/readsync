@@ -2,7 +2,7 @@
 
 ``PsychoPyPresenter`` implements the :class:`readsync.session.Presenter` protocol
 over a PsychoPy window. Each word is drawn centred on its interest area, and the
-reader advances with a keypress.
+reader advances with a keypress. The experimenter stops the session with Escape.
 
 PsychoPy is large and platform-sensitive, so it is an optional dependency
 (``pip install "readsync[present]"``) imported only when a window is opened.
@@ -21,9 +21,10 @@ set them from the font once per display. The defaults are a starting point.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any
 
-from .session import QuestionResponse
+from .session import QuestionResponse, SessionAborted
 from .stimuli import Question
 from .text import FixedWidthLayout, InterestArea, Passage
 
@@ -53,6 +54,14 @@ class PsychoPyPresenter:
         width at this height matches the layout's ``char_width``.
     advance_keys:
         Keys that end a passage. Defaults to the space bar.
+    quit_keys:
+        Keys that stop the session during a passage, a prompt or a question by
+        raising :class:`readsync.session.SessionAborted`. The session then
+        closes as after any other error and raises it again for the script.
+        Defaults to Escape. Keys pressed during calibration and the drift
+        checks go to the tracker, and the presenter clears them before each
+        screen, so they do not stop the session. A key that also advances or
+        answers a question raises ``ValueError``.
     background, text_color:
         Colours, named or as PsychoPy colour values.
     monitor:
@@ -70,6 +79,7 @@ class PsychoPyPresenter:
         fullscreen: bool = True,
         font: str = "Consolas",
         advance_keys: tuple[str, ...] = ("space",),
+        quit_keys: tuple[str, ...] = ("escape",),
         background: str = "white",
         text_color: str = "black",
         monitor: str = "testMonitor",
@@ -78,7 +88,14 @@ class PsychoPyPresenter:
         self.size = size
         self.fullscreen = fullscreen
         self.font = font
+        clash = sorted(set(quit_keys) & {*advance_keys, "y", "n"})
+        if clash:
+            raise ValueError(
+                f"{', '.join(clash)} cannot stop the session, because it also advances "
+                "or answers a question"
+            )
         self.advance_keys = advance_keys
+        self.quit_keys = quit_keys
         self.background = background
         self.text_color = text_color
         self.monitor = monitor
@@ -180,8 +197,7 @@ class PsychoPyPresenter:
             stim.draw()
         self._win.flip()
         t = float(self._clock.getTime())
-        keys = self._keyboard.getKeys(list(self.advance_keys), waitRelease=False)
-        return t, len(keys) > 0
+        return t, len(self._keys(self.advance_keys)) > 0
 
     def end_passage(self) -> None:
         self._stims = []
@@ -215,7 +231,21 @@ class PsychoPyPresenter:
             "refresh_hz": self.refresh_hz,
             "font": self.font,
             "letter_height": self.letter_height,
+            "quit_keys": list(self.quit_keys),
         }
+
+    def _keys(self, wanted: Sequence[str]) -> list[Any]:
+        """The presses of the ``wanted`` keys since the last poll.
+
+        Raises :class:`SessionAborted` when a quit key was pressed.
+        """
+        keys: list[Any] = self._keyboard.getKeys(
+            keyList=[*wanted, *self.quit_keys], waitRelease=False
+        )
+        for key in keys:
+            if key.name in self.quit_keys:
+                raise SessionAborted(f"the experimenter pressed {key.name} to stop the session")
+        return keys
 
     def _letter_height(self, line_height: float) -> float:
         return self.letter_height if self.letter_height is not None else 0.7 * line_height
@@ -293,7 +323,7 @@ class PsychoPyPresenter:
     def show_prompt(self, text: str) -> float:
         """Show a question before its passage and wait for the advance key."""
         stim = self._text_screen(text)
-        while not self._keyboard.getKeys(list(self.advance_keys), waitRelease=False):
+        while not self._keys(self.advance_keys):
             stim.draw()
             self._win.flip()
         return float(self._clock.getTime())
@@ -313,7 +343,7 @@ class PsychoPyPresenter:
         )
         onset = float(self._clock.getTime())
         while True:
-            keys = self._keyboard.getKeys(["y", "n"], waitRelease=False)
+            keys = self._keys(("y", "n"))
             if keys:
                 key = keys[0]
                 return QuestionResponse(

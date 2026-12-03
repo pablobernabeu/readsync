@@ -4,7 +4,8 @@ The example pseudonymises a participant, opens a PsychoPy window, presents
 passages with word-level interest areas, asks each passage's comprehension
 question (answer with the Y and N keys), records to an encrypted log and exports
 the events, the interest areas and a quality report. Press the space bar to
-advance through each passage.
+advance through each passage. Escape stops the session, and what it recorded
+is still exported.
 
 Requirements:
 
@@ -35,6 +36,7 @@ from readsync import (
     NullTracker,
     PsychoPyPresenter,
     ReadingSession,
+    SessionAborted,
     interest_areas_to_csv,
     load_stimulus_set,
     log_quality,
@@ -69,7 +71,13 @@ def main() -> None:
         layout=layout,
     )
 
-    result = session.run_items(items)
+    try:
+        result = session.run_items(items)
+    except SessionAborted:
+        # The session has closed and logged its end as aborted.
+        print("the session was stopped with Escape")
+    else:
+        print(f"recorded {result.n_events} events for {result.participant}")
     out = log_to_csv(log, f"export/{participant}-s1.csv")
     interest_areas_to_csv(items, "export/interest_areas.csv", layout)
     # No rate is given, so each passage's loss is measured against the frames
@@ -79,7 +87,6 @@ def main() -> None:
     # would be wrong on any display that does not refresh at that rate.
     report = log_quality(log)
     report_path = quality_to_json(report, f"export/{participant}-s1.quality.json")
-    print(f"recorded {result.n_events} events for {result.participant}")
     print(f"comprehension: {report.n_correct}/{report.n_responses} correct")
     print(f"exported to {out}; quality report at {report_path}")
 

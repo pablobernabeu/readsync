@@ -12,6 +12,7 @@ import runpy
 import sys
 import warnings
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -229,9 +230,14 @@ def test_an_unmeasured_refresh_rate_leaves_dropped_frames_unknown(
     assert presenter._win.refreshThreshold == pytest.approx(1.2 / 60)
 
 
-def test_the_example_session_runs_on_a_display_faster_than_60_hz(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
+def _example_main(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *, quit_at_poll: int | None = None
+) -> Any:
+    """The example's ``main``, run over the PsychoPy stand-in on a 120 Hz display.
+
+    The reader presses the first key the presenter listens for at every tenth
+    poll, and Escape at poll ``quit_at_poll``.
+    """
     from tests import _fake_psychopy
 
     _fake_psychopy.install(monkeypatch, frame_rate=120.0)
@@ -247,14 +253,14 @@ def test_the_example_session_runs_on_a_display_faster_than_60_hz(
             return now[0]
 
     class _Reader(_fake_psychopy.Keyboard):
-        """Presses the first key the presenter listens for at every tenth poll."""
-
         polls = 0
 
         def getKeys(
             self, keyList: list[str] | None = None, waitRelease: bool = True
         ) -> list[_fake_psychopy.KeyPress]:
             self.polls += 1
+            if self.polls == quit_at_poll:
+                return [_fake_psychopy.KeyPress("escape", 0.5)]
             if not keyList or self.polls % 10:
                 return []
             return [_fake_psychopy.KeyPress(keyList[0], 0.5)]
@@ -265,8 +271,58 @@ def test_the_example_session_runs_on_a_display_faster_than_60_hz(
     monkeypatch.setattr(sys.modules["psychopy.hardware.keyboard"], "Keyboard", _Reader)
     monkeypatch.chdir(tmp_path)
     example = Path(__file__).resolve().parent.parent / "examples" / "run_session.py"
-    main = runpy.run_path(str(example), run_name="example")["main"]
+    return runpy.run_path(str(example), run_name="example")["main"]
+
+
+def test_the_example_session_runs_on_a_display_faster_than_60_hz(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    main = _example_main(monkeypatch, tmp_path)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         main()
     assert "quality report at" in capsys.readouterr().out
+
+
+def test_the_example_exports_a_session_stopped_with_escape(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _example_main(monkeypatch, tmp_path, quit_at_poll=25)()
+    out = capsys.readouterr().out
+    assert "stopped with Escape" in out and "quality report at" in out
+    assert len(list((tmp_path / "export").glob("*-s1.csv"))) == 1
+
+
+@pytest.mark.parametrize("screen", ["passage", "prompt", "question"])
+def test_escape_stops_the_session_on_every_screen(
+    screen: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from readsync.session import SessionAborted
+    from readsync.stimuli import Question
+    from tests import _fake_psychopy
+
+    _fake_psychopy.install(monkeypatch)
+    presenter = PsychoPyPresenter(size=(800, 600), fullscreen=False)
+    presenter._ensure_window()
+    presenter._keyboard.script = [[], [_fake_psychopy.KeyPress("escape", 0.4)]]
+    with pytest.raises(SessionAborted, match="pressed escape"):
+        if screen == "passage":
+            presenter.start_passage(Passage(id="p", text="hello"), [])
+            while True:
+                presenter.tick()
+        elif screen == "prompt":
+            presenter.show_prompt("Who left?")
+        else:
+            presenter.ask(Question(id="q", text="Was it red?", answer=True))
+    assert presenter._keyboard.script == []
+
+
+@pytest.mark.parametrize("key", ["space", "y", "n"])
+def test_a_quit_key_cannot_also_advance_or_answer(key: str) -> None:
+    with pytest.raises(ValueError, match=f"{key} cannot stop the session"):
+        PsychoPyPresenter(quit_keys=("escape", key))
+
+
+def test_describe_records_the_quit_keys() -> None:
+    assert PsychoPyPresenter(quit_keys=("q",)).describe()["quit_keys"] == ["q"]
+    assert PsychoPyPresenter().describe()["quit_keys"] == ["escape"]
