@@ -6,10 +6,10 @@ Each section below gives the commits, the facts that the shared documentation mu
 
 ## Dependency on impl/A1 and the checks
 
-The last commit on the branch, "Stop the session when the experimenter presses Escape", imports `SessionAborted` from `readsync.session`, which impl/A1 defines (interface 1). From that commit on, `import readsync` fails on impl/C alone, so impl/A1 must be merged before impl/C or together with it. impl/A1 has not been merged into impl/C.
+The commit "Stop the session when the experimenter presses Escape" (eff125c) imports `SessionAborted` from `readsync.session`, which impl/A1 defines (interface 1). From that commit on, `import readsync` fails on impl/C alone, so impl/A1 must be merged before impl/C or together with it. impl/A1 has not been merged into impl/C.
 
-- Every earlier commit passes ruff, mypy and the full suite on impl/C alone. At the commit before the last, 246 tests pass, up from 184. The suite's warnings are DeprecationWarnings from the existing session and quality tests, which pass `rate_hz` to `NullTracker` (section 11). One more comes from pylink's compiled module.
-- On a scratch merge of impl/C with impl/A1, ruff and mypy pass and all 307 tests pass, including those of the last commit.
+- Every earlier commit passes ruff, mypy and the full suite on impl/C alone. At the commit before eff125c, 246 tests pass, up from 184. The suite's warnings are DeprecationWarnings from the existing session and quality tests, which pass `rate_hz` to `NullTracker` (section 11). One more comes from pylink's compiled module.
+- On a scratch merge of impl/C at eff125c with impl/A1, ruff and mypy pass and all 307 tests pass, including those of eff125c.
 - The commits made after the review of impl/C (see "Review of impl/C") were checked on a scratch merge of impl/C into `claude/writing-codebase-standards-d57l3n`, which already holds impl/A1, A2, B, D and E. There, ruff and mypy pass, all 542 tests pass and the web demo's 38 node tests pass.
 - `examples/run_session.py` is written for the merged quality report (interface 8). It calls `log_quality(log)` without a rate, which measures each passage's sample loss against the frames it polled. On impl/C alone, the same call reports no loss, because the report there needs a rate.
 
