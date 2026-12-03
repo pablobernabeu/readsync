@@ -120,13 +120,12 @@ class WebcamTracker:
     It implements the :class:`readsync.trackers.Tracker` protocol, so it is passed
     to a :class:`~readsync.session.ReadingSession` in place of the infrared
     tracker with no other change. It emits at most ``max_rate_hz`` samples a
-    second on average, which reflects the low frame rate of a webcam, and it
-    marks a sample invalid when the estimator's confidence is below
-    ``min_confidence``, when the estimate falls off the screen or when no gaze
-    is returned. Each sample is
-    stamped with the time the session polled it, so the delay between the
-    camera's exposure and the estimate is not recorded. The camera read and the
-    estimate run inside the session's display loop, so a slow estimate can
+    second on average, which reflects the low frame rate of a webcam, and it marks
+    a sample invalid when the estimator's confidence is below ``min_confidence``,
+    when the estimate falls off the screen or when no gaze is returned. Each
+    sample is stamped with the time the session polled it, so the delay between
+    the camera's exposure and the estimate is not recorded. The camera read and
+    the estimate run inside the session's display loop, so a slow estimate can
     delay the next frame.
 
     Parameters
@@ -385,9 +384,9 @@ class PolynomialCalibration:
 class GazeSignals:
     """Per-frame signals for head-pose-aware gaze estimation.
 
-    ``fx`` and ``fy`` are the iris position within the eye, in the eye's own axes. ``yaw``,
-    ``pitch`` and ``roll`` are the head orientation in radians. ``openness`` is the
-    eye-aspect ratio, which falls towards zero during a blink.
+    ``fx`` and ``fy`` are the iris position within the eye, in the eye's own axes.
+    ``yaw``, ``pitch`` and ``roll`` are the head orientation in radians.
+    ``openness`` is the eye-aspect ratio, which falls towards zero during a blink.
     """
 
     fx: float
@@ -440,9 +439,8 @@ class MediaPipeIrisEstimator:
     threshold corresponds to different eye closures on cameras with different
     aspect ratios. The vertical iris feature is divided by the lid gap, so a
     partly closed eye that stays above the threshold shifts the estimate
-    downwards. :class:`WebcamTracker` marks
-    low-confidence samples invalid, so the session holds the current word and
-    region through them.
+    downwards. :class:`WebcamTracker` marks low-confidence samples invalid, so
+    the session holds the current word and region through them.
 
     FaceLandmarker needs a model file. Download it once from
     :data:`FACE_LANDMARKER_URL` and pass its path as ``model_path``. After that,
@@ -513,11 +511,11 @@ class MediaPipeIrisEstimator:
         The horizontal value is the iris projected onto the corner-to-corner axis
         and the vertical value is its projection onto the perpendicular, each
         normalised by the matching span. On a square frame, the feature stays the
-        same when the head and eyes roll together. It changes when the head rolls while the gaze
-        stays on one point, because the eyes then turn within the head. The
-        landmark x and y are fractions of the frame's width and height, so on a
-        non-square frame these lengths and directions are distorted by the
-        aspect ratio. A span of exactly zero is replaced with 1e-6 to avoid
+        same when the head and eyes roll together. It changes when the head rolls
+        while the gaze stays on one point, because the eyes then turn within the
+        head. The landmark x and y are fractions of the frame's width and height,
+        so on a non-square frame these lengths and directions are distorted by
+        the aspect ratio. A span of exactly zero is replaced with 1e-6 to avoid
         dividing by zero, and implausible features from a nearly closed eye are
         left for the caller to reject.
         """

@@ -30,15 +30,15 @@ __all__ = [
 ]
 
 # Twelve design terms: a second-order polynomial in the iris feature, linear head
-# yaw and pitch, and the products of head pose with the iris feature. The pose-by-
-# feature products let head pose change the gain of the feature, not only add an
-# offset, which is what a still-head calibration held at two poses needs in order to
-# fit both poses instead of averaging them. The model has no roll terms. The iris
-# feature is measured in the eye's own axes, which on a square frame keeps it
-# stable when the head and eyes roll together, but a reader who rolls the head
-# while looking at the same point turns the eyes within the head, which changes
-# the feature. Head roll
-# during reading therefore adds error that the model does not correct.
+# yaw and pitch, and the products of head pose with the iris feature. The
+# pose-by-feature products let head pose change the gain of the feature, not only
+# add an offset, which is what a still-head calibration held at two poses needs in
+# order to fit both poses instead of averaging them. The model has no roll terms.
+# The iris feature is measured in the eye's own axes, which on a square frame
+# keeps it stable when the head and eyes roll together, but a reader who rolls the
+# head while looking at the same point turns the eyes within the head, which
+# changes the feature. Head roll during reading therefore adds error that the
+# model does not correct.
 _N_TERMS = 12
 
 
@@ -167,12 +167,11 @@ def cross_validated_error(
     For each group, the model is fitted on the others and then used to predict the
     held-out group's points. The mean predicted-to-true distance is an
     out-of-sample estimate of calibration error, since no point is scored by a
-    model that saw it. It refers to still calibration targets and does not
-    measure accuracy during reading. With
-    multi-pose calibration, ``groups`` labels each point with its screen target, so
-    a target's samples at every head pose are held out together and a pose seen for
-    that target elsewhere cannot leak in. Without ``groups``, each point is its own
-    group, the plain leave-one-out case.
+    model that saw it. It refers to still calibration targets and does not measure
+    accuracy during reading. With multi-pose calibration, ``groups`` labels each
+    point with its screen target, so a target's samples at every head pose are held
+    out together and a pose seen for that target elsewhere cannot leak in. Without
+    ``groups``, each point is its own group, the plain leave-one-out case.
     """
     n = len(centres)
     if n != len(targets):

@@ -134,8 +134,8 @@ const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
 // shortcut. Each option is { el, value, keys }, where keys are lowercase and
 // " " is the space bar. Key events are ignored while one of the option buttons
 // itself has focus, so that pressing Space on a focused button activates that
-// button rather than the window-level shortcut.
-// Every listener is removed before resolving, so screens never stack them.
+// button rather than the window-level shortcut. Every listener is removed before
+// resolving, so screens never stack them.
 function waitAction(options) {
   return new Promise((resolve) => {
     const cleanups = [];
