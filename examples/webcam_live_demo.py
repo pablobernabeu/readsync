@@ -10,13 +10,16 @@ camera and the window.
 Calibration runs at two head positions by default (set with --poses), so the model
 can learn how head yaw and pitch shift the mapping. Its error is estimated by
 cross-validation that holds out each target at every position, and the calibration
-can be redone before reading starts. While reading, the dot turns amber and asks
-for a recalibration once the head turns more than 12 degrees beyond the calibrated
-range, and during blinks the last gaze position is held. The log records each
-frame's own gaze estimate and the word it falls on. Only the dot and the
-highlighted word are smoothed. All events share one session clock, including
-across recalibrations, and each calibration is logged with its cross-validated
-error.
+can be redone before reading starts. While reading, the dot turns amber and a note
+asks for a recalibration once the head turns more than 12 degrees beyond the
+calibrated range. During blinks, the dot stays at its last position. The log
+records each frame's own gaze estimate and the word it falls on, and only the dot
+and the highlighted word are smoothed. Each frame that the demo processes gives a
+gaze row, which is marked invalid during a blink, when no face is found, when gaze
+falls off the window and once the head has moved too far. A row without an
+estimate gives the reason in its detail. All events share one session clock,
+including across recalibrations, and each calibration is logged with its
+cross-validated error and the camera's resolution.
 
 Webcam gaze is coarse and noisy, so sit facing a light so that your face is evenly
 lit, keep your head reasonably still and recalibrate when prompted.
@@ -84,11 +87,12 @@ SETTLE_SECONDS = 0.7
 SAMPLES_PER_TARGET = 20
 
 # A plausible iris feature sits near [0, 1] horizontally and near 0 vertically.
-# Values well outside this come from a lost face, so they are dropped.
+# Values well outside this come from a lost face, so they give no gaze estimate.
 FX_RANGE, FY_RANGE = (-0.6, 1.6), (-1.6, 1.6)
-# Eye-aspect ratio below this is treated as a blink, and gaze is held. The ratio is
-# computed in coordinates normalised by the frame's width and height, so its
-# meaning depends on the camera's aspect ratio.
+# An eye-aspect ratio below this is treated as a blink, during which the dot holds
+# its position and the gaze rows are marked invalid. The ratio is computed in
+# coordinates normalised by the frame's width and height, so its meaning depends
+# on the camera's aspect ratio.
 BLINK_OPENNESS = 0.15
 # Gaze is marked invalid once the head is this far outside the calibrated range.
 DRIFT_LIMIT_DEG = 12.0
@@ -145,6 +149,24 @@ def _usable(signals: GazeSignals | None) -> bool:
     if signals is None or signals.openness < BLINK_OPENNESS:
         return False
     return FX_RANGE[0] <= signals.fx <= FX_RANGE[1] and FY_RANGE[0] <= signals.fy <= FY_RANGE[1]
+
+
+def _unusable_reason(signals: GazeSignals | None) -> str:
+    """Why a frame's signals give no gaze estimate, as its gaze row records it."""
+    if signals is None:
+        return "no face"
+    return "blink" if signals.openness < BLINK_OPENNESS else "implausible feature"
+
+
+def _summary(events: list[dict]) -> str:
+    """The line printed at the end, with the share of gaze rows that are valid."""
+    gaze = [e for e in events if e["type"] == "gaze"]
+    valid = sum(1 for e in gaze if e.get("valid"))
+    words = sum(1 for e in events if e["type"] == "word_enter")
+    # Rounded half up, as the browser demo rounds it.
+    percent = math.floor(100 * valid / max(1, len(gaze)) + 0.5)
+    return (f"recorded {len(events)} events ({len(gaze)} gaze rows, {valid} trusted, "
+            f"{percent}%, {words} word entries)")
 
 
 def _clamp01(value: float) -> float:
@@ -292,6 +314,8 @@ def run_reading(
             note = ""
             if not _usable(signals):
                 note = "blink" if signals is not None else "searching for your eyes"
+                log.append({"type": "gaze", "t": t, "valid": False,
+                            "detail": _unusable_reason(signals)})
             else:
                 nx, ny = model.map(signals)  # type: ignore[arg-type]
                 drift = model.pose_drift_degrees(signals)  # type: ignore[arg-type]
@@ -301,7 +325,10 @@ def run_reading(
                     else:
                         smoothed = (alpha * nx + (1 - alpha) * smoothed[0],
                                     alpha * ny + (1 - alpha) * smoothed[1])
-                    valid = drift <= DRIFT_LIMIT_DEG
+                    # The logged point is clamped to the window, so gaze beyond an
+                    # edge would otherwise be recorded as a valid sample on that edge.
+                    on_window = 0.0 <= nx <= 1.0 and 0.0 <= ny <= 1.0
+                    valid = on_window and drift <= DRIFT_LIMIT_DEG
                     # The log and the word entries take this frame's own estimate,
                     # since the lag of the smoothing would enter words the reader
                     # passed over.
@@ -323,9 +350,12 @@ def run_reading(
                     cv2.circle(canvas, (int(sx), int(sy)), 9,
                                (0, 230, 0) if valid else (0, 165, 255), -1)
                     if not valid:
-                        note = "you have moved; press C to recalibrate"
+                        note = ("you have moved; press C to recalibrate"
+                                if drift > DRIFT_LIMIT_DEG else "your gaze is off the window")
                 else:
                     note = "tracking lost"
+                    log.append({"type": "gaze", "t": t, "valid": False,
+                                "detail": "non-finite estimate"})
 
             if note:
                 if smoothed is not None:  # hold the last gaze, dimmed, during a blink
@@ -444,12 +474,7 @@ def main() -> None:
         cv2.destroyAllWindows()
 
     out = log_to_csv(log, f"export/{log.path.stem}.csv")
-    events = log.events()
-    gaze = [e for e in events if e["type"] == "gaze"]
-    valid = [e for e in gaze if e.get("valid")]
-    words = [e for e in events if e["type"] == "word_enter"]
-    print(f"recorded {len(events)} events ({len(gaze)} gaze, {len(valid)} trusted, "
-          f"{len(words)} word entries)")
+    print(_summary(log.events()))
     print(f"exported to {out}")
 
 

@@ -12,7 +12,13 @@ import {
   signalsFromResult,
 } from "/js/gaze.js";
 import { frameTime } from "/js/camera.js";
-import { ReadingRecorder, calibrationDetail, clamp01, usable } from "/js/record.js";
+import {
+  ReadingRecorder,
+  calibrationDetail,
+  clamp01,
+  gazeCounts,
+  usable,
+} from "/js/record.js";
 import { selectDemoItems } from "/js/stimuli.js";
 
 const CALIB_AXIS = [0.12, 0.5, 0.88]; // a 3x3 grid per pose
@@ -76,9 +82,9 @@ function nextFrame() {
 const STALL_MS = 250;
 let lastDelivery = 0;
 
-// Each waiting caller receives { signal, frameTime }: the frame's signals, or
-// null, and the time at which the camera captured the frame, or undefined when
-// no frame arrived.
+// Each waiting caller receives { signal, frameTime, failed }: the frame's
+// signals, or null, the time at which the camera captured the frame, or
+// undefined when no frame arrived, and whether detection failed.
 function deliver(frame) {
   currentSignal = frame.signal;
   lastDelivery = performance.now();
@@ -95,7 +101,7 @@ function detect(timestamp, captured) {
   } catch {
     // One failed detection, a non-monotonic timestamp after a tab suspend
     // for example, counts as a missed frame and must not stop the loop.
-    deliver({ signal: null, frameTime: captured });
+    deliver({ signal: null, frameTime: captured, failed: true });
   }
 }
 
@@ -509,12 +515,12 @@ async function run() {
     break;
   }
   events.push({ type: "session_end", t: now() });
-  const gaze = events.filter((e) => e.type === "gaze");
-  const trusted = gaze.filter((e) => e.valid);
+  const gaze = gazeCounts(events);
   $("done-text").innerHTML =
     `<h2>Done</h2><p>Recorded ${events.length} events in your browser ` +
-    `(${gaze.length} gaze, ${trusted.length} trusted). Nothing was uploaded. ` +
-    "You can download the log as a CSV, which is created and saved locally.</p>";
+    `(${gaze.rows} gaze rows, ${gaze.trusted} trusted, ${gaze.percent}%). ` +
+    "Nothing was uploaded. You can download the log as a CSV, which is created and " +
+    "saved locally.</p>";
   showScreen("done");
   setHint("");
 }

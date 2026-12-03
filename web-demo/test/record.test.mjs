@@ -10,6 +10,7 @@ import {
   BLINK_OPENNESS,
   ReadingRecorder,
   calibrationDetail,
+  gazeCounts,
   usable,
 } from "../public/js/record.js";
 
@@ -44,7 +45,8 @@ function reading() {
 // session, which the page finished processing 40 ms later.
 function show(recorder, t, frameSignal, view = WINDOW) {
   const captured = ORIGIN + 1000 * t;
-  return recorder.frame({ signal: frameSignal, frameTime: captured }, { now: captured + 40, ...view });
+  const frame = { signal: frameSignal, frameTime: captured };
+  return recorder.frame(frame, { now: captured + 40, ...view });
 }
 
 test("usable rejects a missing face, a blink and an implausible iris feature", () => {
@@ -117,7 +119,8 @@ test("a frame captured before the sentence was put on the page is not logged", (
   const recorder = reading();
   assert.equal(show(recorder, 0.45, signal(...centre(3))), null);
   const shown = show(recorder, 0.55, signal(...centre(0)));
-  assert.deepEqual(shown.events.map((e) => [e.type, e.word]), [["gaze", undefined], ["word_enter", 0]]);
+  const logged = shown.events.map((e) => [e.type, e.word]);
+  assert.deepEqual(logged, [["gaze", undefined], ["word_enter", 0]]);
 });
 
 test("frames are timed by their capture where the browser reports it", () => {
@@ -128,4 +131,49 @@ test("frames are timed by their capture where the browser reports it", () => {
 test("the calibration event records the camera's resolution", () => {
   const detail = calibrationDetail(0.01234, true, { w: 1400, h: 700 }, 2, { w: 640, h: 480 });
   assert.equal(detail, "cv_error=0.0123 accepted=true viewport=1400x700 dpr=2 camera=640x480");
+});
+
+test("every frame gives a gaze row, with the reason when it gives no estimate", () => {
+  const recorder = reading();
+  const failed = { signal: null, frameTime: ORIGIN + 1100, failed: true };
+  const rows = [
+    recorder.frame({ signal: null, frameTime: undefined }, { now: ORIGIN + 1000, ...WINDOW }),
+    recorder.frame(failed, { now: ORIGIN + 1140, ...WINDOW }),
+    show(recorder, 1.2, null),
+    show(recorder, 1.3, signal(...centre(0), { openness: BLINK_OPENNESS - 0.01 })),
+    show(recorder, 1.4, { ...signal(...centre(0)), fx: 2 }),
+    show(recorder, 1.5, signal(Number.NaN, 0.5)),
+  ].flatMap((shown) => shown.events);
+  assert.deepEqual(rows, [
+    { type: "gaze", t: 1, valid: false, detail: "no frame" },
+    { type: "gaze", t: 1.1, valid: false, detail: "detection failed" },
+    { type: "gaze", t: 1.2, valid: false, detail: "no face" },
+    { type: "gaze", t: 1.3, valid: false, detail: "blink" },
+    { type: "gaze", t: 1.4, valid: false, detail: "implausible feature" },
+    { type: "gaze", t: 1.5, valid: false, detail: "non-finite estimate" },
+  ]);
+});
+
+test("gaze beyond the edge of the window is invalid", () => {
+  const shown = show(reading(), 1, signal(1.3, 0.5));
+  assert.deepEqual(shown.events, [{ type: "gaze", t: 1, x: 1000, y: 250, valid: false }]);
+  assert.equal(shown.note, "your gaze is off the window");
+});
+
+test("a frame captured before a row for a missing frame is dropped", () => {
+  const recorder = reading();
+  recorder.frame({ signal: null, frameTime: undefined }, { now: ORIGIN + 2000, ...WINDOW });
+  assert.equal(show(recorder, 1.98, signal(...centre(0))), null);
+  assert.equal(show(recorder, 2.01, signal(...centre(0))).events[0].t, 2.01);
+});
+
+test("the gaze counts give the share of valid rows", () => {
+  const events = [
+    { type: "gaze", valid: true },
+    { type: "word_enter" },
+    { type: "gaze", valid: false },
+    { type: "gaze", valid: true },
+  ];
+  assert.deepEqual(gazeCounts(events), { rows: 3, trusted: 2, percent: 67 });
+  assert.deepEqual(gazeCounts([]), { rows: 0, trusted: 0, percent: 0 });
 });

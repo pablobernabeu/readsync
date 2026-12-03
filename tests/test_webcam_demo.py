@@ -12,6 +12,7 @@ import csv
 import hashlib
 import importlib.util
 import json
+import math
 import platform
 import re
 import sys
@@ -208,6 +209,47 @@ def test_the_smoothing_starts_afresh_with_each_passage(
     assert reading.dots[1][0] == _drawn(demo, reading.areas[1][0])
     second_passage = [e for e in reading.of_type("word_enter") if e["passage"] == "p2"]
     assert [e["word"] for e in second_passage] == [0]
+
+
+def test_every_frame_gives_a_gaze_row_with_the_reason_when_it_gives_no_estimate(
+    demo: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    implausible = GazeSignals(fx=5.0, fy=0.0, yaw=0.5, pitch=0.5, roll=0.0, openness=0.3)
+    frames = [None, _gaze(0.5, 0.5, openness=0.05), implausible, _gaze(math.nan, 0.5), 0]
+    reading = _read(demo, monkeypatch, tmp_path, [frames])
+    rows = [(e["valid"], e.get("detail")) for e in reading.of_type("gaze")]
+    assert rows == [
+        (False, "no face"),
+        (False, "blink"),
+        (False, "implausible feature"),
+        (False, "non-finite estimate"),
+        (True, None),
+    ]
+
+
+def test_gaze_beyond_the_edge_of_the_window_is_invalid(
+    demo: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    reading = _read(demo, monkeypatch, tmp_path, [[_gaze(1.3, 0.5)]])
+    (row,) = reading.of_type("gaze")
+    assert (row["x"], row["valid"]) == (demo.WIDTH - 1, False)
+    assert reading.notes[0] == ["your gaze is off the window"]
+    assert reading.of_type("word_enter") == []
+
+
+def test_the_summary_gives_the_share_of_valid_gaze_rows(demo: ModuleType) -> None:
+    events = [
+        {"type": "gaze", "valid": True},
+        {"type": "word_enter"},
+        {"type": "gaze", "valid": False},
+        {"type": "gaze", "valid": True},
+        {"type": "word_enter"},
+    ]
+    assert demo._summary(events) == (
+        "recorded 5 events (3 gaze rows, 2 trusted, 67%, 2 word entries)"
+    )
+    eighth = [{"type": "gaze", "valid": i == 0} for i in range(8)]
+    assert demo._summary(eighth).endswith("(8 gaze rows, 1 trusted, 13%, 0 word entries)")
 
 
 class _Capture:

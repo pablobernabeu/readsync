@@ -23,6 +23,24 @@ export function usable(signal) {
   );
 }
 
+// Why a frame gives no gaze estimate, as its gaze row records it. frameTime is
+// undefined when no frame arrived, and failed marks a frame on which detection
+// failed.
+function unusableReason({ signal, frameTime, failed }) {
+  if (frameTime === undefined) return "no frame";
+  if (failed) return "detection failed";
+  if (!signal) return "no face";
+  return signal.openness < BLINK_OPENNESS ? "blink" : "implausible feature";
+}
+
+// The gaze rows in a log, how many are valid and that share as a whole percentage.
+export function gazeCounts(events) {
+  const rows = events.filter((e) => e.type === "gaze");
+  const trusted = rows.filter((e) => e.valid).length;
+  const percent = Math.round((100 * trusted) / Math.max(1, rows.length));
+  return { rows: rows.length, trusted, percent };
+}
+
 // The calibration event's detail. The eye features depend on the camera's
 // resolution as well as on the window, so both are recorded.
 export function calibrationDetail(cvError, accepted, viewport, dpr, camera) {
@@ -58,29 +76,34 @@ export class ReadingRecorder {
     this.latest = onset;
   }
 
-  // Takes one frame as the detection loop delivers it: its signals, or null, and
+  // Takes one frame as the detection loop delivers it: its signals, or null,
   // frameTime, the time at which the camera captured it, or undefined when no
-  // frame arrived. Also takes the current time, the window's size in pixels and
-  // whether the window has moved since calibration. Returns the events to log,
-  // the dot to draw as normalised coordinates (or null), whether the dot is
-  // valid, the index of the word to highlight (or -1) and the note to show.
+  // frame arrived, and failed, set when detection failed. Also takes the current
+  // time, the window's size in pixels and whether the window has moved since
+  // calibration. Every frame gives a gaze row. Returns the events to log, the
+  // dot to draw as normalised coordinates (or null), whether the dot is valid,
+  // the index of the word to highlight (or -1) and the note to show.
   //
   // A frame captured before the sentence was put on the page shows the previous
   // screen, and one captured before the last logged row would put the rows out
   // of time order. Both are dropped, and null is returned.
-  frame({ signal, frameTime }, { now, width, height, resized }) {
+  frame(delivered, { now, width, height, resized }) {
+    const { signal, frameTime } = delivered;
     const at = frameTime ?? now;
     if (at < this.latest) return null;
+    this.latest = at;
     const t = (at - this.origin) / 1000;
     const shown = { events: [], dot: null, valid: false, highlighted: -1, note: "" };
     if (!usable(signal)) {
       shown.note = signal ? "blink" : "searching for your eyes";
       shown.dot = this.smoothed;
+      shown.events.push({ type: "gaze", t, valid: false, detail: unusableReason(delivered) });
       return shown;
     }
     const [nx, ny] = this.model.map(signal);
     if (!Number.isFinite(nx) || !Number.isFinite(ny)) {
       shown.note = "tracking lost";
+      shown.events.push({ type: "gaze", t, valid: false, detail: "non-finite estimate" });
       return shown;
     }
     this.smoothed = this.smoothed
@@ -90,7 +113,10 @@ export class ReadingRecorder {
         ]
       : [nx, ny];
     const drift = this.model.poseDriftDegrees(signal);
-    const valid = drift <= DRIFT_LIMIT_DEG && !resized;
+    // The logged point is clamped to the window, so gaze beyond an edge would
+    // otherwise be recorded as a valid sample on that edge.
+    const onWindow = nx >= 0 && nx <= 1 && ny >= 0 && ny <= 1;
+    const valid = onWindow && drift <= DRIFT_LIMIT_DEG && !resized;
     shown.valid = valid;
     shown.dot = this.smoothed;
     // The log and the word entries take this frame's own estimate, since the lag
@@ -98,7 +124,6 @@ export class ReadingRecorder {
     const gx = clamp01(nx) * width;
     const gy = clamp01(ny) * height;
     shown.events.push({ type: "gaze", t, x: Math.round(gx), y: Math.round(gy), valid });
-    this.latest = at;
     if (valid) {
       const word = this.wordAt(gx, gy);
       if (word >= 0 && word !== this.currentWord) {
@@ -109,8 +134,10 @@ export class ReadingRecorder {
       shown.highlighted = this.wordAt(clamp01(sx) * width, clamp01(sy) * height);
     } else if (resized) {
       shown.note = "the window was moved or resized since calibration; recalibrate";
-    } else {
+    } else if (drift > DRIFT_LIMIT_DEG) {
       shown.note = "you have moved; recalibrate";
+    } else {
+      shown.note = "your gaze is off the window";
     }
     return shown;
   }
