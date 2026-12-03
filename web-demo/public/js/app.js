@@ -11,7 +11,7 @@ import {
   medianSignal,
   signalsFromResult,
 } from "/js/gaze.js";
-import { frameTime } from "/js/camera.js";
+import { frameTime, stopCamera } from "/js/camera.js";
 import {
   ReadingRecorder,
   calibrationDetail,
@@ -476,6 +476,8 @@ async function run() {
     setHint("Waiting for camera permission...");
     await startCamera();
   } catch (err) {
+    // A camera that started before a later step failed would otherwise stay on.
+    stopCamera(video);
     const note = $("intro-error");
     note.hidden = false;
     note.textContent = startupErrorMessage(err);
@@ -515,12 +517,13 @@ async function run() {
     break;
   }
   events.push({ type: "session_end", t: now() });
+  stopCamera(video);
   const gaze = gazeCounts(events);
   $("done-text").innerHTML =
     `<h2>Done</h2><p>Recorded ${events.length} events in your browser ` +
     `(${gaze.rows} gaze rows, ${gaze.trusted} trusted, ${gaze.percent}%). ` +
-    "Nothing was uploaded. You can download the log as a CSV, which is created and " +
-    "saved locally.</p>";
+    "Nothing was uploaded, and the camera is now off. You can download the log as a " +
+    "CSV, which is created and saved locally.</p>";
   showScreen("done");
   setHint("");
 }

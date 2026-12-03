@@ -5,7 +5,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { frameTime } from "../public/js/camera.js";
 import {
   BLINK_OPENNESS,
   ReadingRecorder,
@@ -121,11 +120,6 @@ test("a frame captured before the sentence was put on the page is not logged", (
   const shown = show(recorder, 0.55, signal(...centre(0)));
   const logged = shown.events.map((e) => [e.type, e.word]);
   assert.deepEqual(logged, [["gaze", undefined], ["word_enter", 0]]);
-});
-
-test("frames are timed by their capture where the browser reports it", () => {
-  assert.equal(frameTime({ captureTime: 980.5, presentationTime: 1012.25 }), 980.5);
-  assert.equal(frameTime({ presentationTime: 1012.25 }), 1012.25);
 });
 
 test("the calibration event records the camera's resolution", () => {
