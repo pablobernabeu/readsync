@@ -24,12 +24,12 @@ idle, which is the order SR Research's trial structure requires.
 
 Questions, drift checks and trial messages are optional capabilities,
 discovered on the collaborators at run time. A presenter that implements
-``ask`` (and, for the information-seeking regime, ``show_prompt``) collects
-responses. A tracker that implements ``drift_correct`` is checked before each
-passage, and one that implements ``begin_trial`` and ``end_trial`` is told
-where each trial starts and ends, which is how the EyeLink data file receives
-its trial and interest-area messages. Backends without these methods run
-without them.
+``ask`` collects responses, and one that implements ``show_prompt`` shows the
+questions before the passage under the information-seeking regime. A tracker
+that implements ``drift_correct`` is checked before each passage, and one that
+implements ``begin_trial`` and ``end_trial`` is told where each trial starts
+and ends, which is how the EyeLink data file receives its trial and
+interest-area messages. Backends without these methods run without them.
 """
 
 from __future__ import annotations
@@ -71,13 +71,17 @@ class Presenter(Protocol):
     the reader has signalled that they have finished the passage. ``end_passage``
     clears the display. ``close`` releases any resources.
 
-    Three further methods are optional and looked up at run time, outside this
+    Further members are optional and looked up at run time, outside this
     protocol. ``now()`` returns the session clock, so that events outside a
     passage, such as calibration and the session boundaries, are stamped on the
     same clock. ``ask(question)`` presents a yes/no comprehension question and
     returns a :class:`QuestionResponse`. ``show_prompt(text)`` displays a
     question before its passage, for the information-seeking regime, and
-    returns the time at which the reader moved on.
+    returns the time at which the reader moved on. ``describe()`` returns the
+    settings recorded with ``session_start``. ``size`` is the window's
+    ``(width, height)`` in pixels. Without it, the session can check neither
+    that each passage fits the window nor that the tracker's ``screen_size``
+    matches it.
     """
 
     def start_passage(self, passage: Passage, areas: list[InterestArea]) -> None: ...
@@ -507,9 +511,10 @@ class ReadingSession:
         :func:`readsync.stimuli.load_stimulus_set`. Region enter and exit
         markers are emitted as gaze moves through annotated regions. Where the
         presenter implements ``ask``, each item's questions are asked after its
-        passage, and under the information-seeking regime also shown before it,
-        and every response is scored and logged. With a presenter that cannot
-        ask, the questions are skipped and no response events appear.
+        passage and every response is scored and logged. Where it implements
+        ``show_prompt``, items under the information-seeking regime also show
+        their questions before the passage. A presenter without ``ask``
+        produces no response events.
         """
         if self.offline:
             with NetworkGuard():
