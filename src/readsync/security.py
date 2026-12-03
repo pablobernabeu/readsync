@@ -109,7 +109,7 @@ def decrypt(token: bytes, key: bytes) -> bytes:
     """
     try:
         return Fernet(key).decrypt(token)
-    except InvalidToken as exc:  # noqa: BLE001 - re-raised as a domain error
+    except InvalidToken as exc:
         raise DecryptionError("ciphertext failed authentication") from exc
 
 
