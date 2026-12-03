@@ -338,6 +338,8 @@ def test_without_a_rate_the_loss_is_measured_against_the_frames_polled() -> None
     report = session_quality(events)
     passage = report.passages[0]
     assert (passage.n_frames, passage.dropped_frames) == (10, 1)
+    no_drops = [*events[:-1], {**events[-1], "dropped_frames": 0}]
+    assert session_quality(no_drops).passages[0].dropped_frames == 0
     assert passage.sample_loss == report.sample_loss == 0.5
     # A rate, where given, decides the samples expected.
     by_rate = session_quality(events, expected_rate_hz=30)

@@ -518,12 +518,12 @@ def test_each_passage_offset_records_the_frames_shown(tmp_path: Path) -> None:
 
 def test_a_passage_offset_records_the_frames_the_presenter_dropped(tmp_path: Path) -> None:
     class _Dropping(HeadlessPresenter):
-        """Reports two dropped frames in the first passage and cannot tell in the second."""
+        """Reports two dropped frames in p1, none in p2 and no count in p3."""
 
         def __init__(self) -> None:
             super().__init__(seconds_per_passage=0.1)
             self.calls: list[str] = []
-            self.reports: list[int | None] = [2, None]
+            self.reports: list[int | None] = [2, 0, None]
 
         def start_passage(self, passage: Passage, areas: list[InterestArea]) -> None:
             super().start_passage(passage, areas)
@@ -541,12 +541,15 @@ def test_a_passage_offset_records_the_frames_the_presenter_dropped(tmp_path: Pat
     session = ReadingSession(
         participant="p", tracker=NullTracker(), presenter=presenter, log=log
     )
-    session.run([Passage(id="p1", text="a"), Passage(id="p2", text="b")])
+    session.run(
+        [Passage(id="p1", text="a"), Passage(id="p2", text="b"), Passage(id="p3", text="c")]
+    )
     offsets = [e for e in log.events() if e["type"] == "passage_offset"]
-    assert offsets[0]["dropped_frames"] == 2
-    assert "dropped_frames" not in offsets[1]
+    # A count of zero is recorded, so a display that dropped no frames differs
+    # from a presenter that cannot tell.
+    assert [e.get("dropped_frames", "absent") for e in offsets] == [2, 0, "absent"]
     # The count covers the passage's frames, read before the display is cleared.
-    assert presenter.calls == ["start", "dropped", "end"] * 2
+    assert presenter.calls == ["start", "dropped", "end"] * 3
 
 
 def test_a_log_that_already_holds_a_session_is_refused(tmp_path: Path) -> None:
