@@ -7,18 +7,23 @@ angular-error helpers are pure maths and are checked against known values.
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 import math
+import re
 import sys
 from pathlib import Path
 
 import pytest
 
 from readsync.webcam import (
+    FACE_LANDMARKER_SHA256,
+    FACE_LANDMARKER_URL,
     AffineCalibration,
     GazeSignals,
     HeadAwareGazeModel,
+    MediaPipeIrisEstimator,
     PolynomialCalibration,
     WebcamTracker,
     aggregate_signals,
@@ -33,6 +38,8 @@ from readsync.webcam import (
     median_feature,
     pixels_to_degrees,
 )
+
+_ROOT = Path(__file__).resolve().parent.parent
 
 
 class ScriptedCamera:
@@ -623,7 +630,7 @@ def test_the_browser_parity_fixture_matches_the_python_code(
     # still be what the Python code produces. Floats are compared to within
     # rounding because sum() became compensated in Python 3.12, which moves the
     # last digit of some values on 3.10 and 3.11.
-    folder = Path(__file__).resolve().parent.parent / "web-demo" / "test"
+    folder = _ROOT / "web-demo" / "test"
     spec = importlib.util.spec_from_file_location(
         "make_parity_fixture", folder / "make_parity_fixture.py"
     )
@@ -638,3 +645,66 @@ def test_the_browser_parity_fixture_matches_the_python_code(
         f"web-demo/test/fixtures/parity.json differs from the Python code at {difference}; "
         "regenerate it with python web-demo/test/make_parity_fixture.py"
     )
+
+
+def test_the_model_hash_matches_the_browser_demo_pin() -> None:
+    # The browser demo vendors the same model file, so both sides must name the
+    # same URL and pin the same digest.
+    manifest = (_ROOT / "web-demo" / "scripts" / "assets-manifest.mjs").read_text(
+        encoding="utf-8"
+    )
+    url = re.search(r'const MODEL_URL =\s*"([^"]+)"\s*\+\s*"([^"]+)";', manifest)
+    assert url is not None
+    assert url.group(1) + url.group(2) == FACE_LANDMARKER_URL
+    pin = re.search(r'MODEL_URL,\s*"models/face_landmarker\.task",\s*"([0-9a-f]{64})"', manifest)
+    assert pin is not None
+    assert pin.group(1) == FACE_LANDMARKER_SHA256
+
+
+def _record_loads(monkeypatch: pytest.MonkeyPatch) -> list[Path]:
+    """Replace FaceLandmarker's creation, which needs mediapipe, with a record of it."""
+    loaded: list[Path] = []
+
+    def create(self: MediaPipeIrisEstimator, path: Path) -> object:
+        loaded.append(path)
+        return object()
+
+    monkeypatch.setattr(MediaPipeIrisEstimator, "_create_landmarker", create)
+    return loaded
+
+
+def test_prepare_loads_a_model_file_with_the_expected_hash(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    model = tmp_path / "face_landmarker.task"
+    model.write_bytes(b"model bytes")
+    loaded = _record_loads(monkeypatch)
+    digest = hashlib.sha256(b"model bytes").hexdigest().upper()
+    MediaPipeIrisEstimator(model_path=str(model), expected_sha256=digest).prepare()
+    assert loaded == [model]
+
+
+def test_prepare_refuses_a_model_file_with_another_hash(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    model = tmp_path / "face_landmarker.task"
+    model.write_bytes(b"a damaged download")
+    loaded = _record_loads(monkeypatch)
+    with pytest.raises(RuntimeError, match=f"{FACE_LANDMARKER_SHA256} was expected"):
+        MediaPipeIrisEstimator(model_path=str(model)).prepare()
+    assert loaded == []
+
+
+def test_prepare_skips_the_hash_check_when_none_is_expected(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    model = tmp_path / "another_build.task"
+    model.write_bytes(b"another build")
+    loaded = _record_loads(monkeypatch)
+    MediaPipeIrisEstimator(model_path=str(model), expected_sha256=None).prepare()
+    assert loaded == [model]
+
+
+def test_prepare_reports_a_missing_model_file(tmp_path: Path) -> None:
+    with pytest.raises(RuntimeError, match="not found"):
+        MediaPipeIrisEstimator(model_path=str(tmp_path / "missing.task")).prepare()

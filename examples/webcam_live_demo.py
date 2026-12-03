@@ -24,7 +24,9 @@ Requirements:
     pip install -e ".[webcam]"       # from the repository root: OpenCV and MediaPipe
 
 The MediaPipe FaceLandmarker model file has to be downloaded once. If it is
-missing, the script prints where to get it.
+missing, the script prints where to get it. If its SHA-256 differs from the
+digest that readsync pins, the script says so and stops before opening the
+camera.
 
 Controls:
     During calibration, look at each dot until it moves on.
@@ -323,6 +325,14 @@ def main() -> None:
         print("Download it once with, for example:")
         print(f"  curl -L -o {args.model} {FACE_LANDMARKER_URL}")
         return
+    estimator = MediaPipeIrisEstimator(model_path=str(args.model))
+    try:
+        # Checks the model file's SHA-256 and loads the model before the camera
+        # and the window open.
+        estimator.prepare()
+    except RuntimeError as exc:
+        print(exc)
+        return
 
     passages = load_passages(args.stimuli)
     # In a study, keep both keys apart from the data. Here they are generated for
@@ -330,7 +340,6 @@ def main() -> None:
     data_key = new_data_key()
     participant = pseudonymise("webcam-demo", key=new_data_key())
     log = EventLog(f"data/{participant}-{time.strftime('%Y%m%dT%H%M%S')}.log", key=data_key)
-    estimator = MediaPipeIrisEstimator(model_path=str(args.model))
 
     cap = cv2.VideoCapture(args.camera)
     if not cap.isOpened():

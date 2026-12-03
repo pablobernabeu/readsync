@@ -32,6 +32,7 @@ from .gaze import (
     fit_head_aware,
 )
 from .tracker import (
+    FACE_LANDMARKER_SHA256,
     FACE_LANDMARKER_URL,
     AffineCalibration,
     Calibration,
@@ -63,6 +64,7 @@ __all__ = [
     "cross_validated_error",
     "MediaPipeIrisEstimator",
     "FACE_LANDMARKER_URL",
+    "FACE_LANDMARKER_SHA256",
     "average_feature",
     "median_feature",
     "fit_from_fixations",

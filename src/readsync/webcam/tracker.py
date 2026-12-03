@@ -11,6 +11,7 @@ limiting, confidence gating and pixel scaling, runs without a camera.
 
 from __future__ import annotations
 
+import hashlib
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -26,6 +27,11 @@ FACE_LANDMARKER_URL = (
     "https://storage.googleapis.com/mediapipe-models/face_landmarker/"
     "face_landmarker/float16/1/face_landmarker.task"
 )
+# The SHA-256 of the file at that URL. It is checked whenever the model is loaded,
+# so a damaged or substituted download is refused and a session's record names
+# the exact model. The browser demo pins the same digest in
+# web-demo/scripts/assets-manifest.mjs, and a test checks that the two agree.
+FACE_LANDMARKER_SHA256 = "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff"
 
 __all__ = [
     "FrameSource",
@@ -444,8 +450,12 @@ class MediaPipeIrisEstimator:
 
     FaceLandmarker needs a model file. Download it once from
     :data:`FACE_LANDMARKER_URL` and pass its path as ``model_path``. After that,
-    a session needs no network. mediapipe is optional and imported only when the
-    first frame is processed. Frames must be RGB ``uint8`` arrays, which is what
+    a session needs no network. When the model is loaded, the file's SHA-256 is
+    checked against ``expected_sha256``, by default
+    :data:`FACE_LANDMARKER_SHA256`, and a file that differs is refused. To use
+    another build of the model, pass its SHA-256, or ``None`` to skip the check.
+    mediapipe is optional and imported by :meth:`prepare` or, without it, when
+    the first frame is processed. Frames must be RGB ``uint8`` arrays, which is what
     :class:`OpenCVCamera` returns by default. The landmark path needs a camera
     and is not covered by the test suite, while :meth:`estimate_from_signals`
     is.
@@ -467,6 +477,7 @@ class MediaPipeIrisEstimator:
         num_faces: int = 1,
         blink_openness: float = 0.15,
         max_pose_drift_deg: float | None = 12.0,
+        expected_sha256: str | None = FACE_LANDMARKER_SHA256,
     ) -> None:
         self.calibration: Calibration | None = calibration
         self.model: SignalModel | None = model
@@ -474,35 +485,67 @@ class MediaPipeIrisEstimator:
         self.num_faces = num_faces
         self.blink_openness = blink_openness
         self.max_pose_drift_deg = max_pose_drift_deg
+        # hashlib gives lower-case hexadecimal, and some tools print upper case.
+        self.expected_sha256 = None if expected_sha256 is None else expected_sha256.lower()
         self._landmarker: Any = None
         self._mp: Any = None
 
-    def _ensure_landmarker(self) -> Any:  # pragma: no cover - needs mediapipe and a model
-        if self._landmarker is None:
-            try:
-                import mediapipe as mp
-                from mediapipe.tasks import python as mp_python
-                from mediapipe.tasks.python import vision
-            except ImportError as exc:
-                raise RuntimeError(
-                    "mediapipe is not installed. Install the 'webcam' extra "
-                    '(pip install "readsync[webcam]") to use the webcam estimator.'
-                ) from exc
-            path = Path(self.model_path)
-            if not path.is_file():
-                raise RuntimeError(
-                    f"FaceLandmarker model not found at {path}. Download it once "
-                    f"from {FACE_LANDMARKER_URL} and pass its path as model_path."
-                )
-            options = vision.FaceLandmarkerOptions(
-                base_options=mp_python.BaseOptions(model_asset_path=str(path)),
-                num_faces=self.num_faces,
-                output_facial_transformation_matrixes=True,
-                running_mode=vision.RunningMode.IMAGE,
+    def _checked_model_file(self) -> Path:
+        """The model file's path, once the file is found and its SHA-256 checked."""
+        path = Path(self.model_path)
+        if not path.is_file():
+            raise RuntimeError(
+                f"FaceLandmarker model not found at {path}. Download it once "
+                f"from {FACE_LANDMARKER_URL} and pass its path as model_path."
             )
-            self._mp = mp
-            self._landmarker = vision.FaceLandmarker.create_from_options(options)
+        if self.expected_sha256 is not None:
+            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            if digest != self.expected_sha256:
+                raise RuntimeError(
+                    f"the FaceLandmarker model at {path} has SHA-256 {digest}, but "
+                    f"{self.expected_sha256} was expected. Download it again from "
+                    f"{FACE_LANDMARKER_URL}, or pass the SHA-256 of the build you mean "
+                    "to use as expected_sha256."
+                )
+        return path
+
+    def prepare(self) -> None:
+        """Check the model file and load FaceLandmarker now.
+
+        Otherwise, the model is loaded when the first frame is processed, so a
+        missing or mismatched file would stop a session after it had started.
+
+        Raises
+        ------
+        RuntimeError
+            If the model file is missing, its SHA-256 differs from
+            ``expected_sha256`` or mediapipe is not installed.
+        """
+        self._ensure_landmarker()
+
+    def _ensure_landmarker(self) -> Any:
+        if self._landmarker is None:
+            self._landmarker = self._create_landmarker(self._checked_model_file())
         return self._landmarker
+
+    def _create_landmarker(self, path: Path) -> Any:  # pragma: no cover - needs mediapipe
+        try:
+            import mediapipe as mp
+            from mediapipe.tasks import python as mp_python
+            from mediapipe.tasks.python import vision
+        except ImportError as exc:
+            raise RuntimeError(
+                "mediapipe is not installed. Install the 'webcam' extra "
+                '(pip install "readsync[webcam]") to use the webcam estimator.'
+            ) from exc
+        options = vision.FaceLandmarkerOptions(
+            base_options=mp_python.BaseOptions(model_asset_path=str(path)),
+            num_faces=self.num_faces,
+            output_facial_transformation_matrixes=True,
+            running_mode=vision.RunningMode.IMAGE,
+        )
+        self._mp = mp
+        return vision.FaceLandmarker.create_from_options(options)
 
     @staticmethod
     def _eye_feature(landmarks: Any, spec: tuple[int, int, int, int, int]) -> tuple[float, float]:
