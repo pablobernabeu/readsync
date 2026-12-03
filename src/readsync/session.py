@@ -19,13 +19,15 @@ single time base. Gaze events also carry the sample's time on the tracker's own
 clock as ``tracker_t``, for cross-checking against the tracker's data file. The
 session polls the tracker once per frame. Each ``passage_offset`` gives the
 number of frames in the passage as ``frames`` and, where the presenter reports
-them, the frames it dropped as ``dropped_frames``.
+them, the frames it dropped as ``dropped_frames``. Passage onsets and offsets,
+prompts and responses carry the trigger code of their label as ``code``, where
+the session's table of codes gives one, and so do their markers.
 
 ``session_start`` records the readsync and Python versions and the platform,
 the time in UTC at which the session started, the layout from which the word
-boxes are computed and a SHA-256 digest of each passage's text, so that the log
-shows which software and materials produced it. It also records the physical
-set-up when a :class:`SetupRecord` is given.
+boxes are computed, the trigger codes and a SHA-256 digest of each passage's
+text, so that the log shows which software and materials produced it. It also
+records the physical set-up when a :class:`SetupRecord` is given.
 
 Each passage is one tracker trial. Recording starts at the passage and stops at
 its end, and the drift check runs before recording starts, while the tracker is
@@ -51,13 +53,21 @@ from __future__ import annotations
 import hashlib
 import platform
 import uuid
-from collections.abc import Callable, Sequence
-from dataclasses import asdict, dataclass
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timezone
+from types import MappingProxyType
 from typing import Literal, Protocol, runtime_checkable
 
 from ._version import __version__
-from .markers import Marker, MarkerSink, NullMarkerSink, _check_sink
+from .markers import (
+    DEFAULT_TRIGGER_CODES,
+    Marker,
+    MarkerSink,
+    NullMarkerSink,
+    _check_sink,
+    check_trigger_codes,
+)
 from .security import NetworkGuard
 from .stimuli import Question, StimulusItem
 from .storage import EventLog
@@ -304,6 +314,17 @@ class ReadingSession:
     marker_sink:
         Where word, region and passage markers are sent. Defaults to in-memory.
         An object without a callable ``send`` method raises ``TypeError``.
+    trigger_codes:
+        The integer code that each coded marker label carries to the EEG. The
+        marker sinks send it, and the log records it with the event as
+        ``code``. The default, :data:`readsync.markers.DEFAULT_TRIGGER_CODES`,
+        gives ``passage_onset`` 10, ``passage_offset`` 11, ``prompt`` 20 and
+        ``response`` 30, and ``None`` or an empty mapping sends no codes.
+        ``session_start`` records the table as ``trigger_codes``. It is checked
+        with :func:`readsync.markers.check_trigger_codes` when the session is
+        created, so a label other than those four, a code outside 1 to 255 or
+        a code given to two labels raises ``ValueError``. Anything but a
+        mapping or ``None`` raises ``TypeError``.
     layout:
         The fixed-width layout used to compute word interest areas. The presenter
         draws each word at the matching position, so the on-screen geometry and
@@ -324,6 +345,7 @@ class ReadingSession:
         presenter: Presenter,
         log: EventLog,
         marker_sink: MarkerSink | None = None,
+        trigger_codes: Mapping[str, int] | None = DEFAULT_TRIGGER_CODES,
         layout: FixedWidthLayout | None = None,
         setup: SetupRecord | None = None,
         offline: bool = True,
@@ -336,6 +358,11 @@ class ReadingSession:
         # Checked here, so that a wrong sink fails before the participant is
         # calibrated and not at the first marker.
         _check_sink(self.marker_sink, "marker_sink")
+        # Checked here for the same reason, and kept as a read-only copy, so
+        # that the codes sent are the codes checked and recorded.
+        self.trigger_codes: Mapping[str, int] = MappingProxyType(
+            check_trigger_codes({} if trigger_codes is None else trigger_codes)
+        )
         self.layout = layout if layout is not None else FixedWidthLayout()
         # A mapping could carry free-form notes about a participant into the
         # unencrypted CSV export, so only the closed record is accepted.
@@ -348,6 +375,11 @@ class ReadingSession:
         self._last_calibration: str | None = None
 
     def _emit(self, marker: Marker, event: dict[str, object]) -> None:
+        """Send ``marker`` and log ``event``, with the trigger code of the label if it has one."""
+        code = self.trigger_codes.get(marker.label)
+        if code is not None:
+            marker = replace(marker, code=code)
+            event = {**event, "code": code}
         self.marker_sink.send(marker)
         self.log.append(event)
 
@@ -546,6 +578,7 @@ class ReadingSession:
         record: dict[str, object] = {
             "passages_sha256": hashes,
             "layout": asdict(self.layout),
+            "trigger_codes": dict(self.trigger_codes),
             "software": {
                 "readsync": __version__,
                 "python": platform.python_version(),

@@ -16,6 +16,7 @@ import time
 import types
 import uuid
 from itertools import pairwise
+from pathlib import Path
 
 import pytest
 
@@ -33,7 +34,11 @@ from readsync.markers import (
     TTLMarkerSink,
     check_trigger_codes,
 )
-from readsync.security import NetworkGuard
+from readsync.security import NetworkGuard, new_data_key
+from readsync.session import HeadlessPresenter, ReadingSession
+from readsync.storage import EventLog
+from readsync.text import Passage
+from readsync.trackers import NullTracker
 
 # The expression that EYE-EEG 1.01's parseeyelink applies to each message line of
 # an ASC file when it is given a keyword: ['MSG\s(\d+)\s+', keyword, '\s?(\d+)'].
@@ -311,6 +316,24 @@ def test_a_ttl_sink_anywhere_but_last_is_refused() -> None:
             MultiMarkerSink(*sinks)
     MultiMarkerSink(eyelink, ttl)
     MultiMarkerSink(NullMarkerSink(), MultiMarkerSink(eyelink, ttl))
+
+
+def test_a_session_sends_its_codes_to_the_eyelink_and_the_port(tmp_path: Path) -> None:
+    calls: Calls = []
+    ReadingSession(
+        participant="p",
+        tracker=NullTracker(),
+        presenter=HeadlessPresenter(seconds_per_passage=0.1),
+        log=EventLog(tmp_path / "s.log", key=new_data_key()),
+        marker_sink=MultiMarkerSink(
+            EyeLinkMarkerSink(_Tracker(calls)), TTLMarkerSink(_Port(calls), pulse_s=0.001)
+        ),
+    ).run([Passage(id="p1", text="a"), Passage(id="p2", text="b")])
+    texts = [text for kind, text, _ in calls if kind == "msg"]
+    messages = [f"MSG\t{1000 + i} {text}" for i, text in enumerate(texts)]
+    read = [int(code) for line in messages for _, code in _EYE_EEG.findall(line)]
+    pulses = [value for kind, value, _ in calls if kind == "set" and value != 0]
+    assert read == pulses == [10, 11, 10, 11]
 
 
 def test_the_trigger_names_are_exported_by_the_package() -> None:

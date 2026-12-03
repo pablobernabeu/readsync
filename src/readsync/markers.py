@@ -6,6 +6,14 @@ known moment, for example when a passage appears or when the gaze enters a
 region. ``MarkerSink`` is the interface. The sinks send markers to the
 eye-tracker's data file, to a Lab Streaming Layer stream for the EEG recording,
 to several sinks at once or, in development, to an in-memory list.
+
+Co-registration toolboxes such as EYE-EEG align the eye-tracking and EEG
+records on integer trigger codes that both records hold. A marker can carry
+such a code, from 1 to 255, and the session gives one to each passage onset
+and offset, prompt and response (see :data:`DEFAULT_TRIGGER_CODES`).
+``EyeLinkMarkerSink`` follows the marker's message with a ``TRIGGER <code>``
+message, ``LSLCodeSink`` sends the code on a stream of integers and
+``TTLMarkerSink`` sends it as a pulse on a parallel port.
 """
 
 from __future__ import annotations
