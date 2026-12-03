@@ -5,19 +5,20 @@ from __future__ import annotations
 import csv
 import os
 import socket
+import warnings
 from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
 from readsync.export import log_to_csv
-from readsync.markers import Marker, NullMarkerSink
+from readsync.markers import EyeLinkMarkerSink, Marker, MultiMarkerSink, NullMarkerSink
 from readsync.security import OfflineViolation, new_data_key
 from readsync.session import HeadlessPresenter, ReadingSession
 from readsync.stimuli import Question, StimulusItem
 from readsync.storage import EventLog
 from readsync.text import FixedWidthLayout, InterestArea, Passage, Region
-from readsync.trackers import GazeSample, NullTracker
+from readsync.trackers import EyeLinkTracker, GazeSample, NullTracker
 
 
 def test_headless_session_records_an_auditable_log(tmp_path: Path) -> None:
@@ -835,6 +836,61 @@ def test_a_marker_sink_without_send_is_refused_before_the_tracker_connects(
     session(_Forwarding(NullMarkerSink()))
     # The session accepts what MultiMarkerSink accepts.
     session(_Port)
+
+
+def _eyelink_session(tmp_path: Path, sink: Callable[[EyeLinkTracker], object]) -> None:
+    tracker = EyeLinkTracker(receive_to=str(tmp_path / "s.edf"))
+    ReadingSession(
+        participant="p",
+        tracker=tracker,
+        presenter=HeadlessPresenter(),
+        log=EventLog(tmp_path / "s.log", key=new_data_key()),
+        marker_sink=sink(tracker),  # type: ignore[arg-type]
+    )
+
+
+@pytest.mark.parametrize(
+    "sink",
+    [
+        lambda tracker: None,
+        lambda tracker: MultiMarkerSink(NullMarkerSink(), MultiMarkerSink(NullMarkerSink())),
+    ],
+    ids=["default", "nested-without"],
+)
+def test_an_eyelink_session_without_an_eyelink_marker_sink_warns(
+    tmp_path: Path, sink: Callable[[EyeLinkTracker], object]
+) -> None:
+    with pytest.warns(UserWarning, match="No EyeLinkMarkerSink is among the marker sinks"):
+        _eyelink_session(tmp_path, sink)
+
+
+@pytest.mark.parametrize(
+    "sink",
+    [
+        EyeLinkMarkerSink,
+        lambda tracker: MultiMarkerSink(
+            NullMarkerSink(), MultiMarkerSink(EyeLinkMarkerSink(tracker))
+        ),
+    ],
+    ids=["alone", "nested"],
+)
+def test_an_eyelink_marker_sink_at_any_depth_satisfies_an_eyelink_session(
+    tmp_path: Path, sink: Callable[[EyeLinkTracker], object]
+) -> None:
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        _eyelink_session(tmp_path, sink)
+
+
+def test_other_trackers_need_no_eyelink_marker_sink(tmp_path: Path) -> None:
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        ReadingSession(
+            participant="p",
+            tracker=NullTracker(),
+            presenter=HeadlessPresenter(),
+            log=EventLog(tmp_path / "s.log", key=new_data_key()),
+        )
 
 
 def test_each_event_csv_column_holds_one_kind_of_value(tmp_path: Path) -> None:

@@ -585,16 +585,24 @@ def test_eyelink_trial_messages_without_interest_area_files(tmp_path: Path) -> N
 def test_a_whole_session_runs_in_pylink_dummy_mode(tmp_path: Path) -> None:
     import pylink
 
-    from readsync import EventLog, HeadlessPresenter, ReadingSession, new_data_key
+    from readsync import (
+        EventLog,
+        EyeLinkMarkerSink,
+        HeadlessPresenter,
+        ReadingSession,
+        new_data_key,
+    )
     from readsync.text import Passage
     from readsync.trackers import EyeLinkTracker
 
     log = EventLog(tmp_path / "s.log", key=new_data_key())
+    tracker = EyeLinkTracker(dummy=True, edf_name="dummy", receive_to=str(tmp_path / "d.edf"))
     ReadingSession(
         participant="p1",
-        tracker=EyeLinkTracker(dummy=True, edf_name="dummy", receive_to=str(tmp_path / "d.edf")),
+        tracker=tracker,
         presenter=HeadlessPresenter(seconds_per_passage=0.1),
         log=log,
+        marker_sink=EyeLinkMarkerSink(tracker),
     ).run([Passage(id="p1", text="a cat"), Passage(id="p2", text="a dog")])
     events = log.events()
     assert events[-1]["type"] == "session_end" and events[-1]["status"] == "completed"

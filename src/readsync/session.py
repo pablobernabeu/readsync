@@ -53,6 +53,7 @@ from __future__ import annotations
 import hashlib
 import platform
 import uuid
+import warnings
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timezone
@@ -62,10 +63,12 @@ from typing import Literal, Protocol, runtime_checkable
 from ._version import __version__
 from .markers import (
     DEFAULT_TRIGGER_CODES,
+    EyeLinkMarkerSink,
     Marker,
     MarkerSink,
     NullMarkerSink,
     _check_sink,
+    _holds,
     check_trigger_codes,
 )
 from .security import NetworkGuard
@@ -80,7 +83,7 @@ from .text import (
     locate,
     regions_at,
 )
-from .trackers import Tracker
+from .trackers import EyeLinkTracker, Tracker
 
 __all__ = [
     "Presenter",
@@ -313,7 +316,10 @@ class ReadingSession:
         Injected collaborators, so the session is testable without hardware.
     marker_sink:
         Where word, region and passage markers are sent. Defaults to in-memory.
-        An object without a callable ``send`` method raises ``TypeError``.
+        An object without a callable ``send`` method raises ``TypeError``. The
+        markers reach an :class:`~readsync.trackers.EyeLinkTracker`'s data file
+        only through an ``EyeLinkMarkerSink``, so with that tracker a
+        ``UserWarning`` is raised when the sink is not one and holds none.
     trigger_codes:
         The trigger code of each coded marker label, as a mapping from the
         label to an integer from 1 to 255. Events with such a label carry the
@@ -361,6 +367,20 @@ class ReadingSession:
         # Checked here, so that a wrong sink fails before the participant is
         # calibrated and not at the first marker.
         _check_sink(self.marker_sink, "marker_sink")
+        # Without the sink, the missing markers would come to light only when
+        # the data file is analysed. A warning leaves room for a sink of the
+        # lab's own that writes to the tracker.
+        if isinstance(tracker, EyeLinkTracker) and not _holds(
+            self.marker_sink, EyeLinkMarkerSink
+        ):
+            warnings.warn(
+                "No EyeLinkMarkerSink is among the marker sinks, so the EyeLink data file "
+                "will mark each trial but hold none of the session's markers, such as "
+                "passage_onset. Pass EyeLinkMarkerSink(tracker), on its own or in a "
+                "MultiMarkerSink.",
+                UserWarning,
+                stacklevel=2,
+            )
         # Checked here for the same reason, and kept as a read-only copy, so
         # that the codes sent are the codes checked and recorded.
         self.trigger_codes: Mapping[str, int] = MappingProxyType(

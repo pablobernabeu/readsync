@@ -386,11 +386,11 @@ class EyeLinkMarkerSink:
             self._tracker.send_message(f"{TRIGGER_KEYWORD} {marker.code}")
 
 
-def _pulses(sink: object) -> bool:
-    """Whether ``sink`` sends pulses, as a ``TTLMarkerSink`` or through one."""
-    if isinstance(sink, TTLMarkerSink):
+def _holds(sink: object, kind: type) -> bool:
+    """Whether ``sink`` is a ``kind``, or a ``MultiMarkerSink`` that holds one at any depth."""
+    if isinstance(sink, kind):
         return True
-    return isinstance(sink, MultiMarkerSink) and any(_pulses(inner) for inner in sink.sinks)
+    return isinstance(sink, MultiMarkerSink) and any(_holds(inner, kind) for inner in sink.sinks)
 
 
 class MultiMarkerSink:
@@ -416,7 +416,7 @@ class MultiMarkerSink:
             raise ValueError("MultiMarkerSink needs at least one sink")
         for sink in sinks:
             _check_sink(sink, "each sink")
-        if any(_pulses(sink) for sink in sinks[:-1]):
+        if any(_holds(sink, TTLMarkerSink) for sink in sinks[:-1]):
             raise ValueError(
                 "a TTLMarkerSink must be the last sink, because the sinks after it "
                 "would receive each coded marker only once its pulse had ended"
