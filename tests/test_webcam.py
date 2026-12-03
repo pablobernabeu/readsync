@@ -894,7 +894,7 @@ def test_a_webcam_session_records_its_settings_and_calibration(tmp_path: Path) -
         estimator=DescribedEstimator((0.5, 0.5, 1.0)),
         camera=ScriptedCamera(),
         screen_size=(1000, 800),
-        max_rate_hz=30.0,
+        max_rate_hz=29.97,
         calibration_note="cv_error=0.0179 poses=2 targets=9",
     )
     session = ReadingSession(
@@ -909,7 +909,7 @@ def test_a_webcam_session_records_its_settings_and_calibration(tmp_path: Path) -
     assert start["tracker"] == {
         "backend": "webcam",
         "screen_size": [1000, 800],
-        "max_rate_hz": 30.0,
+        "max_rate_hz": 29.97,
         "min_confidence": 0.5,
         "frame_timeout": 5.0,
         "estimator": {"estimator": "scripted"},
@@ -981,19 +981,29 @@ def test_each_map_records_the_term_that_each_coefficient_multiplies() -> None:
     assert described["pose_hi"] == list(head_aware.pose_hi)
 
 
-def test_the_estimator_records_the_model_file_by_name_and_digest(tmp_path: Path) -> None:
+def _installed(monkeypatch: pytest.MonkeyPatch, versions: dict[str, str]) -> None:
+    """Make importlib.metadata report these distributions, and only these, as installed."""
+
+    def version(name: str) -> str:
+        if name not in versions:
+            raise importlib.metadata.PackageNotFoundError(name)
+        return versions[name]
+
+    monkeypatch.setattr(importlib.metadata, "version", version)
+
+
+def test_the_estimator_records_the_model_file_by_name_and_digest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     model_file = tmp_path / "face_landmarker.task"
     model_file.write_bytes(b"model bytes")
     signals = _grid_signals()
     model = HeadAwareGazeModel.fit(signals, [(s.fx, s.fy) for s in signals])
+    _installed(monkeypatch, {"mediapipe": "0.10.35"})
     described = MediaPipeIrisEstimator(model=model, model_path=str(model_file)).describe()
-    try:
-        mediapipe: str | None = importlib.metadata.version("mediapipe")
-    except importlib.metadata.PackageNotFoundError:
-        mediapipe = None
     assert described == {
         "estimator": "mediapipe-face-landmarker",
-        "mediapipe": mediapipe,
+        "mediapipe": "0.10.35",
         "model_file": "face_landmarker.task",
         "model_sha256": hashlib.sha256(b"model bytes").hexdigest(),
         "num_faces": 1,
@@ -1003,8 +1013,12 @@ def test_the_estimator_records_the_model_file_by_name_and_digest(tmp_path: Path)
     }
 
 
-def test_the_estimator_records_a_missing_model_file_and_map_as_none(tmp_path: Path) -> None:
+def test_the_estimator_records_a_missing_model_file_and_map_as_none(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _installed(monkeypatch, {})
     described = MediaPipeIrisEstimator(model_path=str(tmp_path / "missing.task")).describe()
+    assert described["mediapipe"] is None
     assert described["model_sha256"] is None
     assert described["mapping"] is None
     calibration = AffineCalibration.fit(
@@ -1013,3 +1027,15 @@ def test_the_estimator_records_a_missing_model_file_and_map_as_none(tmp_path: Pa
     )
     with_calibration = MediaPipeIrisEstimator(calibration=calibration).describe()
     assert with_calibration["mapping"] == calibration.describe()
+
+
+def test_the_estimator_records_the_model_when_it_also_has_a_calibration() -> None:
+    # estimate_from_signals maps with the model when the estimator has both.
+    signals = _grid_signals()
+    model = HeadAwareGazeModel.fit(signals, [(s.fx, s.fy) for s in signals])
+    calibration = AffineCalibration.fit(
+        [(0.4, 0.4), (0.6, 0.4), (0.4, 0.6), (0.6, 0.6)],
+        [(0.2, 0.2), (0.8, 0.2), (0.2, 0.8), (0.8, 0.8)],
+    )
+    described = MediaPipeIrisEstimator(model=model, calibration=calibration).describe()
+    assert described["mapping"] == model.describe()
