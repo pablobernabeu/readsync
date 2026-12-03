@@ -1,16 +1,15 @@
 """Head-pose-aware webcam gaze model.
 
 The iris feature alone is confounded by head orientation, so even a good
-polynomial calibration drifts when the head turns. This model adds the head yaw
-and pitch as inputs, so the calibration can compensate for the head pose the
-reader actually held, and it reports how far the head is outside the range of
-poses seen during calibration, so gaze can be flagged when the reader has moved
-too far to trust.
+polynomial calibration drifts when the head turns. This model adds head yaw and
+pitch as inputs, which lets the calibration compensate for the head pose the reader
+held. It also reports how far the head is outside the range of poses seen during
+calibration, so that gaze can be flagged once the head has turned too far.
 
-The fit is a regularised linear least squares over an explicit design that mixes a
+The fit is a regularised linear least squares over a design that combines a
 second-order polynomial in the iris feature with head-pose terms and their products
-with the feature, so head pose can rescale the feature, not only shift it.
-Only reading the signals from a frame needs a camera.
+with the feature. The products let head pose rescale the feature as well as shift
+it. Only the extraction of signals from each frame needs a camera.
 """
 
 from __future__ import annotations
@@ -30,15 +29,14 @@ __all__ = [
 ]
 
 # Twelve design terms: a second-order polynomial in the iris feature, linear head
-# yaw and pitch, and the products of head pose with the iris feature. The
-# pose-by-feature products let head pose change the gain of the feature, not only
-# add an offset, which is what a still-head calibration held at two poses needs in
-# order to fit both poses instead of averaging them. The model has no roll terms.
-# The iris feature is measured in the eye's own axes, which on a square frame
-# keeps it stable when the head and eyes roll together, but a reader who rolls the
-# head while looking at the same point turns the eyes within the head, which
-# changes the feature. Head roll during reading therefore adds error that the
-# model does not correct.
+# yaw and pitch, and the products of head pose with the iris feature. The products
+# let head pose change the gain of the feature as well as add an offset. Without
+# them, a calibration that holds the head still at each of two poses would have to
+# fit both poses with one gain. The model has no roll terms. The iris feature is
+# measured in the eye's own axes, which on a square frame keeps it stable when the
+# head and eyes roll together. A reader who rolls the head while looking at the
+# same point, however, turns the eyes within the head and changes the feature.
+# Head roll during reading therefore adds error that the model does not correct.
 _TERMS = (
     "1", "fx", "fy", "fx*fx", "fy*fy", "fx*fy", "yaw", "pitch",
     "yaw*fx", "yaw*fy", "pitch*fx", "pitch*fy",

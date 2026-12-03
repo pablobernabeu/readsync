@@ -1,12 +1,12 @@
 """A webcam eye-tracking backend behind the same ``Tracker`` interface.
 
-This wires a camera and a gaze estimator into the
-:class:`readsync.trackers.Tracker` protocol, so a session can run on a webcam
-with only the tracker swapped. Landmark detection comes from MediaPipe's
-FaceLandmarker, while the gaze features and the calibration maps are implemented
-here. ``GazeEstimator`` and ``FrameSource`` are narrow protocols, so another
-estimator or camera can be used instead. The tracker's own logic, which is rate
-limiting, confidence gating and pixel scaling, runs without a camera.
+:class:`WebcamTracker` implements the :class:`readsync.trackers.Tracker` protocol
+with a camera and a gaze estimator, so a session can run on a webcam with only the
+tracker swapped. Landmark detection comes from MediaPipe's FaceLandmarker, while
+the gaze features and the calibration maps are implemented here. ``GazeEstimator``
+and ``FrameSource`` are narrow protocols, so another estimator or camera can be
+used instead. The tracker's own logic runs without a camera: the rate limit, the
+confidence threshold and the scaling to pixels.
 """
 
 from __future__ import annotations

@@ -75,10 +75,11 @@ function nextFrame() {
 }
 
 // Detection runs once per new video frame where the browser offers
-// requestVideoFrameCallback, so a 30 fps camera on a fast display is not
-// processed several times per frame, and once per display refresh otherwise. A
-// watchdog hands waiting code a null signal when no frame has arrived for a
-// while, so the interface keeps responding if the camera stops.
+// requestVideoFrameCallback, and once per display refresh otherwise. Running per
+// video frame stops a 30 fps camera on a fast display from having the same frame
+// processed several times. A watchdog hands waiting code a null signal when no
+// frame has arrived for a while, so the interface keeps responding if the camera
+// stops.
 const STALL_MS = 250;
 let lastDelivery = 0;
 
