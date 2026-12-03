@@ -350,6 +350,42 @@ def test_the_browser_demo_uses_the_bundled_frequency_set() -> None:
               "questions": [{"id": None, "text": "Q?", "answer": True}]}],
             "question id must be a string or an integer",
         ),
+        # Each per-word frequency entry must name its word of the text, once.
+        (
+            [{"id": "a", "text": "one two", "words": [{"index": 0, "text": "two"}]}],
+            "word 0 is 'one' in the text but 'two'",
+        ),
+        (
+            [{"id": "a", "text": "a – b", "words": [{"index": 1, "text": "—"}]}],
+            "in the text but",
+        ),
+        (
+            [{"id": "a", "text": "one two",
+              "words": [{"index": 1, "zipf": 4.0}, {"index": 1, "zipf": 5.0}]}],
+            "word 1 has more than one frequency entry",
+        ),
+        (
+            [{"id": "a", "text": "one two", "words": [{"text": "two", "zipf": 4.0}]}],
+            "must be an object with an 'index'",
+        ),
+        (
+            [{"id": "a", "text": "one two", "words": ["two"]}],
+            "must be an object with an 'index'",
+        ),
+        ([{"id": "a", "text": "one two", "words": {"1": 4.0}}], "'words' must be a list"),
+        ([{"id": "a", "text": "one", "words": [{"index": 3, "zipf": None}]}], "outside"),
+        (
+            [{"id": "a", "text": "one two", "words": [{"index": 1, "zipf": "4.0"}]}],
+            "Zipf value of word 1 must be a finite number or null",
+        ),
+        (
+            [{"id": "a", "text": "one two", "words": [{"index": 1, "zipf": True}]}],
+            "Zipf value of word 1 must be a finite number or null",
+        ),
+        (
+            [{"id": "a", "text": "one two", "words": [{"index": 1, "zipf": float("nan")}]}],
+            "Zipf value of word 1 must be a finite number or null",
+        ),
     ],
 )
 def test_loader_refuses_inconsistent_items(
@@ -366,6 +402,43 @@ def test_target_word_may_carry_punctuation_in_the_text(tmp_path: Path) -> None:
     item = {"id": "a", "text": "one two.", "target": {"word_index": 1, "word": "two"}}
     path.write_text(json.dumps({"items": [item]}), encoding="utf-8")
     assert load_stimulus_set(path).items[0].target_index == 1
+
+
+def test_frequency_entries_may_name_their_word_in_lookup_form(tmp_path: Path) -> None:
+    # Case, punctuation and the Unicode normalisation form may differ from the token.
+    words = [
+        {"index": 0, "text": "un", "zipf": 6.0},
+        {"index": 1, "text": "café", "zipf": 4.0},
+        {"index": 2, "text": "noir", "zipf": 3.5},
+    ]
+    item = {"id": "a", "text": "Un café “noir”.", "words": words}
+    path = tmp_path / "set.json"
+    path.write_text(json.dumps({"items": [item]}), encoding="utf-8")
+    assert load_stimulus_set(path).items[0].word_zipf == {0: 6.0, 1: 4.0, 2: 3.5}
+
+
+def test_a_text_edited_without_rebuilding_its_frequencies_is_refused(tmp_path: Path) -> None:
+    data = json.loads(_CONTROLLED.read_text(encoding="utf-8"))
+    item = next(i for i in data["items"] if i["id"] == "p01h")
+    item["text"] = item["text"].replace("metal", "copper")
+    path = tmp_path / "set.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(ValueError, match="'copper' in the text but 'metal'"):
+        load_stimulus_set(path)
+
+
+@pytest.mark.parametrize(
+    ("text", "word"),
+    [("He saw the “river”.", "“river”"), ("Un café noir.", "café")],
+)
+def test_target_word_matches_with_partial_punctuation_or_another_normal_form(
+    tmp_path: Path, text: str, word: str
+) -> None:
+    index = 3 if text.startswith("He") else 1
+    item = {"id": "a", "text": text, "target": {"word_index": index, "word": word}}
+    path = tmp_path / "set.json"
+    path.write_text(json.dumps({"items": [item]}), encoding="utf-8")
+    assert load_stimulus_set(path).items[0].target_index == index
 
 
 def test_load_passages_refuses_text_that_is_not_a_string(tmp_path: Path) -> None:

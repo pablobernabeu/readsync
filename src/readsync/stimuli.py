@@ -16,8 +16,9 @@ accepted, so plain passage lists load too.
 The loader checks the type of each value and checks the annotation against the
 text, so a malformed set is caught before a session starts. It refuses, for
 example, a null text, a word index of 1.9, a span that runs past the end of the
-passage, a duplicate or malformed identifier and a question probing an unknown
-region. Identifiers may not contain whitespace or ``=``, because they travel
+passage, a duplicate or malformed identifier, a question probing an unknown
+region and a per-word frequency entry naming a word other than the one at its
+index. Identifiers may not contain whitespace or ``=``, because they travel
 verbatim in the ``key=value`` marker messages sent to the eye-tracker and the
 EEG stream.
 
@@ -29,6 +30,7 @@ are described in stimuli/README.md.
 from __future__ import annotations
 
 import json
+import math
 import re
 import unicodedata
 from collections.abc import Iterable
@@ -48,6 +50,19 @@ def _strip_punctuation(token: str) -> str:
     while end > start and unicodedata.category(token[end - 1]).startswith("P"):
         end -= 1
     return token[start:end]
+
+
+def _same_word(annotated: object, token: str) -> bool:
+    """Whether an annotation names the token.
+
+    Case, the Unicode normalisation form and leading or trailing punctuation
+    are ignored, so ``the`` names ``The``, ``pan`` names ``pan.`` and a
+    decomposed ``café`` names a precomposed one. Tokens made only of
+    punctuation, such as an en dash and an em dash, must match exactly.
+    """
+    a = unicodedata.normalize("NFC", str(annotated)).casefold()
+    t = unicodedata.normalize("NFC", token).casefold()
+    return a == t or _strip_punctuation(a) == _strip_punctuation(t) != ""
 
 
 @dataclass(frozen=True)
@@ -301,15 +316,60 @@ def _check_target(item_id: str, target: dict[str, Any], passage: Passage) -> int
         )
     word = target.get("word")
     token = passage.words[index].text
-    if word is not None and str(word).casefold() not in (
-        token.casefold(),
-        _strip_punctuation(token).casefold(),
-    ):
+    if word is not None and not _same_word(word, token):
         raise ValueError(
-            f"item {item_id!r}: target word_index {index} points at "
-            f"{passage.words[index].text!r}, not {word!r}"
+            f"item {item_id!r}: target word_index {index} points at {token!r}, not {word!r}"
         )
     return index
+
+
+def _parse_word_zipf(item: dict[str, Any], passage: Passage) -> dict[int, float]:
+    """Parse an item's per-word ``words`` entries into a map from word index to
+    Zipf value.
+
+    Each entry names one word of the passage by its integer ``index``, and any
+    ``text`` it gives must name that word. Entries built with another
+    tokenisation, or left from an earlier version of the text, would attach
+    frequencies to the wrong words, so they are refused. An entry with a null
+    ``zipf``, for a word missing from the frequency source, is checked but left
+    out of the map.
+    """
+    where = f"item {passage.id!r}"
+    entries = item.get("words", [])
+    if not isinstance(entries, list):
+        raise ValueError(f"{where}: 'words' must be a list")
+    n = len(passage.words)
+    word_zipf: dict[int, float] = {}
+    seen: set[int] = set()
+    for entry in entries:
+        if not isinstance(entry, dict) or "index" not in entry:
+            raise ValueError(f"{where}: each entry in 'words' must be an object with an 'index'")
+        index = _integer(entry["index"], "word frequency index", where)
+        if not 0 <= index < n:
+            raise ValueError(
+                f"{where}: word frequency index {index} is outside the passage's {n} words"
+            )
+        if index in seen:
+            raise ValueError(f"{where}: word {index} has more than one frequency entry")
+        seen.add(index)
+        token = passage.words[index].text
+        text = entry.get("text")
+        if text is not None and not _same_word(text, token):
+            raise ValueError(
+                f"{where}: word {index} is {token!r} in the text but {text!r} in its "
+                "frequency entry; indices count the whitespace-separated words of the "
+                "text from 0, so rebuild the entries whenever the text changes"
+            )
+        zipf = entry.get("zipf")
+        if zipf is None:
+            continue
+        if isinstance(zipf, bool) or not isinstance(zipf, (int, float)) or not math.isfinite(zipf):
+            raise ValueError(
+                f"{where}: the Zipf value of word {index} must be a finite number or null, "
+                f"got {zipf!r}"
+            )
+        word_zipf[index] = float(zipf)
+    return word_zipf
 
 
 def load_stimulus_set(path: str | Path) -> StimulusSet:
@@ -327,21 +387,11 @@ def load_stimulus_set(path: str | Path) -> StimulusSet:
     for item in raw_items:
         passage = Passage(id=str(item["id"]), text=item["text"])
         target = item.get("target") or {}
-        word_zipf = {
-            _integer(w["index"], "word frequency index", f"item {passage.id!r}"): float(w["zipf"])
-            for w in item.get("words", [])
-            if "index" in w and w.get("zipf") is not None
-        }
         properties = {k: v for k, v in target.items() if k != "word_index"}
         if "pair" in item:
             properties["pair"] = item["pair"]
         target_index = _check_target(passage.id, target, passage)
-        for index in word_zipf:
-            if not 0 <= index < len(passage.words):
-                raise ValueError(
-                    f"item {passage.id!r}: word frequency index {index} is outside "
-                    "the passage"
-                )
+        word_zipf = _parse_word_zipf(item, passage)
         regions = _parse_regions(item, passage)
         questions = _parse_questions(item, passage, regions)
         position = str(item.get("question_position", "after"))
