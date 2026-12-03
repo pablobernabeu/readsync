@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import contextlib
 import socket
+from collections.abc import Iterator
+from typing import Any
 
 import pytest
 
@@ -15,6 +18,18 @@ from readsync.security import (
     new_data_key,
     pseudonymise,
 )
+
+
+@contextlib.contextmanager
+def _refusing_address() -> Iterator[Any]:
+    """A loopback address that refuses connections while the test holds it.
+
+    The socket is bound but not listening, so a connection to it is refused,
+    and nothing else can take its port meanwhile.
+    """
+    with socket.socket() as held:
+        held.bind(("127.0.0.1", 0))
+        yield held.getsockname()
 
 
 def test_pseudonym_is_stable_and_key_dependent() -> None:
@@ -65,10 +80,11 @@ def test_network_guard_blocks_outbound() -> None:
 
 
 def test_network_guard_restores_connect() -> None:
-    original = socket.socket.connect
+    original, original_ex = socket.socket.connect, socket.socket.connect_ex
     with NetworkGuard():
         pass
     assert socket.socket.connect is original
+    assert socket.socket.connect_ex is original_ex
 
 
 def test_pseudonymise_known_answer() -> None:
@@ -190,12 +206,118 @@ def test_a_wrapper_left_installed_by_another_patch_is_not_saved_as_the_original(
         patcher = mock.patch.object(socket.socket, "connect", guarded)
         patcher.start()
     patcher.stop()  # puts the guard's wrapper back after the guard has exited
-    with NetworkGuard():
-        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        with pytest.raises(ConnectionRefusedError):
-            sock.connect(("127.0.0.1", 9))  # loopback is allowed and must not recurse
-        sock.close()
+    with (
+        _refusing_address() as address,
+        NetworkGuard(),
+        socket.socket() as sock,
+        pytest.raises(ConnectionRefusedError),
+    ):
+        sock.connect(address)  # loopback is allowed and must not recurse
     assert socket.socket.connect is original
+
+
+def test_a_connect_ex_wrapper_left_by_another_patch_is_not_saved_as_the_original() -> None:
+    from unittest import mock
+
+    original = socket.socket.connect_ex
+    with NetworkGuard():
+        patcher = mock.patch.object(socket.socket, "connect_ex", socket.socket.connect_ex)
+        patcher.start()
+    patcher.stop()  # puts the guard's connect_ex wrapper back after the guard has exited
+    with _refusing_address() as address, NetworkGuard(), socket.socket() as sock:
+        # Loopback is allowed, so the real connect_ex must run and report the
+        # refused connection.
+        assert sock.connect_ex(address) != 0
+    assert socket.socket.connect_ex is original
+
+
+def test_a_stale_connect_wrapper_does_not_drop_another_patch_of_connect_ex() -> None:
+    from unittest import mock
+
+    original = socket.socket.connect
+    with NetworkGuard():
+        patcher = mock.patch.object(socket.socket, "connect", socket.socket.connect)
+        patcher.start()
+    patcher.stop()  # puts the guard's connect wrapper back after the guard has exited
+
+    def library_connect_ex(sock: socket.socket, address: object) -> int:
+        return 0
+
+    with mock.patch.object(socket.socket, "connect_ex", library_connect_ex):
+        with NetworkGuard():
+            pass
+        # Another library's patch, in place before the guard, is put back after it.
+        assert socket.socket.connect_ex is library_connect_ex
+    assert socket.socket.connect is original
+
+
+def test_a_guard_replaces_both_wrappers_left_by_other_patches() -> None:
+    from unittest import mock
+
+    original, original_ex = socket.socket.connect, socket.socket.connect_ex
+    with NetworkGuard():
+        patchers = [
+            mock.patch.object(socket.socket, name, getattr(socket.socket, name))
+            for name in ("connect", "connect_ex")
+        ]
+        for patcher in patchers:
+            patcher.start()
+    for patcher in reversed(patchers):
+        patcher.stop()  # puts both of the guard's wrappers back after it has exited
+    with _refusing_address() as address, NetworkGuard():
+        with socket.socket() as sock, pytest.raises(ConnectionRefusedError):
+            sock.connect(address)
+        with socket.socket() as sock:
+            assert sock.connect_ex(address) != 0
+    assert (socket.socket.connect, socket.socket.connect_ex) == (original, original_ex)
+
+
+def test_a_patch_that_wraps_a_guard_and_outlives_it_does_not_recurse() -> None:
+    from unittest import mock
+
+    original = socket.socket.connect
+    with NetworkGuard():
+        guarded = socket.socket.connect
+
+        def spy(sock: socket.socket, address: object) -> None:
+            guarded(sock, address)  # calls the method it replaced, as pytest-mock's spy does
+
+        patcher = mock.patch.object(socket.socket, "connect", spy)
+        patcher.start()
+    with _refusing_address() as address:
+        # The spy is still installed when the next guard is entered.
+        with NetworkGuard(), socket.socket() as sock, pytest.raises(ConnectionRefusedError):
+            sock.connect(address)
+        patcher.stop()  # puts the first guard's wrapper back
+        with socket.socket() as sock, pytest.raises(ConnectionRefusedError):
+            sock.connect(address)
+    with NetworkGuard():
+        pass
+    assert socket.socket.connect is original
+
+
+def test_a_patch_left_around_a_stale_wrapper_does_not_recurse() -> None:
+    from unittest import mock
+
+    original, original_ex = socket.socket.connect, socket.socket.connect_ex
+    with NetworkGuard():
+        same = mock.patch.object(socket.socket, "connect", socket.socket.connect)
+        same.start()
+        guarded_ex = socket.socket.connect_ex
+        around = mock.patch.object(
+            socket.socket, "connect_ex", lambda sock, address: guarded_ex(sock, address)
+        )
+        around.start()
+    same.stop()  # undone out of order, while the patch of connect_ex stays
+    with _refusing_address() as address:
+        with NetworkGuard(), socket.socket() as sock:
+            assert sock.connect_ex(address) != 0  # the real connect_ex ran
+        around.stop()  # puts the first guard's connect_ex wrapper back
+        with socket.socket() as sock:
+            assert sock.connect_ex(address) != 0
+    with NetworkGuard():
+        pass
+    assert (socket.socket.connect, socket.socket.connect_ex) == (original, original_ex)
 
 
 def test_pseudonyms_ignore_unicode_form_and_surrounding_whitespace() -> None:

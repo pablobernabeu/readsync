@@ -10,6 +10,7 @@ to several sinks at once or, in development, to an in-memory list.
 
 from __future__ import annotations
 
+import inspect
 import re
 from dataclasses import dataclass, field
 from typing import Any, Protocol, runtime_checkable
@@ -71,7 +72,40 @@ class Marker:
 
 @runtime_checkable
 class MarkerSink(Protocol):
+    """Receives each marker as the session emits it.
+
+    ``send`` is called as soon as an event is known. Passage, word and region
+    markers are sent from the display loop, just after the frame on which the
+    event was detected. ``prompt`` and ``response`` markers are sent just after
+    the presenter returns from showing the prompt or taking the answer. The
+    session waits for ``send`` to return, so it should return quickly, and an
+    exception from it stops the session. :meth:`Marker.message` gives the
+    one-line form that the EyeLink and Lab Streaming Layer sinks send.
+    """
+
     def send(self, marker: Marker) -> None: ...
+
+
+def _check_sink(sink: object, name: str) -> None:
+    """Raise ``TypeError`` unless ``sink`` can receive markers through ``send``.
+
+    A class is accepted only when its ``send`` is a static or class method,
+    which needs no instance. Any other class was most likely passed without
+    being instantiated, and an ordinary ``send`` method would then fail at the
+    first marker.
+    """
+    # isinstance(sink, MarkerSink) would accept every class, and from Python
+    # 3.12 it refuses an object that provides send through __getattr__, such as
+    # a wrapper that forwards to another sink.
+    if not callable(getattr(sink, "send", None)):
+        raise TypeError(f"{name} must be a marker sink with a send method, got {sink!r}")
+    if isinstance(sink, type) and not isinstance(
+        inspect.getattr_static(sink, "send", None), (staticmethod, classmethod)
+    ):
+        raise TypeError(
+            f"{name} must be a marker sink, got the class {sink.__qualname__}. Pass an "
+            "instance, or make its send method a static or class method."
+        )
 
 
 class NullMarkerSink:
@@ -151,12 +185,16 @@ class MultiMarkerSink:
     eye-tracker's data file and the EEG stream, for example
     ``MultiMarkerSink(EyeLinkMarkerSink(tracker), LSLMarkerSink())``. The sinks
     are called one after another, so each later sink receives the marker
-    slightly later. Put the stream whose timing matters most first.
+    slightly later. Put the stream whose timing matters most first. Anything
+    without a ``send`` method, and a sink class whose ``send`` is not a static
+    or class method, raises ``TypeError`` here, before a session starts.
     """
 
     def __init__(self, *sinks: MarkerSink) -> None:
         if not sinks:
             raise ValueError("MultiMarkerSink needs at least one sink")
+        for sink in sinks:
+            _check_sink(sink, "each sink")
         self.sinks: tuple[MarkerSink, ...] = sinks
 
     def send(self, marker: Marker) -> None:

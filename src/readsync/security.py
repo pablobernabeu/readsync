@@ -18,8 +18,9 @@ import ipaddress
 import socket
 import threading
 import unicodedata
+import weakref
 from contextlib import AbstractContextManager
-from types import TracebackType
+from types import FunctionType, TracebackType
 from typing import Any
 
 from cryptography.fernet import Fernet, InvalidToken
@@ -53,10 +54,10 @@ def pseudonymise(identifier: str, *, key: bytes) -> str:
     be linked, while the original identifier cannot be recovered from the
     pseudonym without the key. The identifier is put in Unicode NFC form and
     stripped of surrounding whitespace first, so the same identifier typed on
-    different systems gives the same code. Case is kept, so lower-case
-    identifiers that ignore case, such as email addresses, beforehand. Store the
-    key separately from the data, under stricter access control than the data
-    themselves.
+    different systems gives the same code. Case is kept, so identifiers that
+    should match whatever their case, such as email addresses, must be
+    lower-cased beforehand. Store the key separately from the data, under
+    stricter access control than the data themselves.
     """
     identifier = unicodedata.normalize("NFC", identifier).strip()
     if not identifier:
@@ -77,6 +78,25 @@ def new_data_key() -> bytes:
     return Fernet.generate_key()
 
 
+def _check_data_key(key: bytes) -> None:
+    """Raise ``ValueError`` unless Fernet accepts ``key``.
+
+    :class:`readsync.storage.EventLog` calls this when it is opened, so a key
+    that Fernet cannot use fails before a session connects the tracker. The check
+    is left to Fernet itself, because the keys it accepts differ between
+    versions of cryptography: version 42 accepts a key followed by a newline,
+    and version 51 refuses it. A key of the wrong type, such as ``None``, still
+    raises Fernet's ``TypeError``.
+    """
+    try:
+        Fernet(key)
+    except ValueError as exc:
+        raise ValueError(
+            "the data key is not a key from new_data_key(). A key read from a file "
+            "may end in a newline, which has to be removed."
+        ) from exc
+
+
 def encrypt(data: bytes, key: bytes) -> bytes:
     """Encrypt ``data`` with authenticated encryption and return the token."""
     return Fernet(key).encrypt(data)
@@ -90,7 +110,7 @@ def decrypt(token: bytes, key: bytes) -> bytes:
     """
     try:
         return Fernet(key).decrypt(token)
-    except InvalidToken as exc:  # noqa: BLE001 - re-raised as a domain error
+    except InvalidToken as exc:
         raise DecryptionError("ciphertext failed authentication") from exc
 
 
@@ -120,7 +140,11 @@ def _is_loopback(host: str) -> bool:
 # guards may overlap in any order, including across threads.
 _GUARD_LOCK = threading.Lock()
 _ACTIVE_GUARDS: list[NetworkGuard] = []
-_SAVED_METHODS: tuple[Any, Any] | None = None
+# The wrappers installed by the active guards, by method name.
+_INSTALLED: dict[str, Any] = {}
+# Each wrapper made by _wrap, with the method it calls. Only a wrapper that is
+# still referenced somewhere can be installed again, so the keys are weak.
+_WRAPPED: weakref.WeakKeyDictionary[Any, Any] = weakref.WeakKeyDictionary()
 
 
 def _blocked(address: Any) -> bool:
@@ -128,22 +152,30 @@ def _blocked(address: Any) -> bool:
     return any(not guard._permitted(address) for guard in list(_ACTIVE_GUARDS))
 
 
-def _guarded_connect(sock: socket.socket, address: Any) -> None:
-    if _blocked(address):
-        raise OfflineViolation(
-            f"network connection to {address!r} blocked during an offline session"
-        )
-    assert _SAVED_METHODS is not None
-    _SAVED_METHODS[0](sock, address)
+def _wrap(method: Any) -> Any:
+    """Return a wrapper of the socket method ``method`` that raises
+    :class:`OfflineViolation` for a connection that an active guard refuses and
+    passes any other to ``method``.
 
+    Each wrapper calls a method that was installed before it was made, so it
+    never calls itself, even through another library's patch that wraps it.
+    A wrapper of ours can be found installed when another patch replaced it and
+    was undone after the last guard exited. The new wrapper then calls the
+    method that the old one called, so that wrappers do not pile up.
+    """
+    # Only a plain function can be one of the wrappers made here.
+    if isinstance(method, FunctionType) and method in _WRAPPED:
+        method = _WRAPPED[method]
 
-def _guarded_connect_ex(sock: socket.socket, address: Any) -> int:
-    if _blocked(address):
-        raise OfflineViolation(
-            f"network connection to {address!r} blocked during an offline session"
-        )
-    assert _SAVED_METHODS is not None
-    return int(_SAVED_METHODS[1](sock, address))
+    def guarded(sock: socket.socket, address: Any) -> Any:
+        if _blocked(address):
+            raise OfflineViolation(
+                f"network connection to {address!r} blocked during an offline session"
+            )
+        return method(sock, address)
+
+    _WRAPPED[guarded] = method
+    return guarded
 
 
 class NetworkGuard(AbstractContextManager["NetworkGuard"]):
@@ -161,8 +193,8 @@ class NetworkGuard(AbstractContextManager["NetworkGuard"]):
     telemetry call made by a dependency. DNS lookups, connectionless sends such
     as UDP ``sendto``, connections opened before the guard started, inbound
     connections, child processes and native-code transports are out of its
-    scope. Lab Streaming Layer and the EyeLink link keep working for that
-    reason, because their native libraries open their own sockets. A proxy
+    scope. Lab Streaming Layer and the EyeLink link keep working under the
+    guard, because their native libraries open their own sockets. A proxy
     listening on a loopback address, for example one named in ``HTTPS_PROXY``,
     would let requests leave through it, so pass ``allow_loopback=False`` on a
     machine that runs one. For stronger isolation, run the session on a machine
@@ -183,17 +215,11 @@ class NetworkGuard(AbstractContextManager["NetworkGuard"]):
         return _is_loopback(host)
 
     def __enter__(self) -> NetworkGuard:
-        global _SAVED_METHODS
         with _GUARD_LOCK:
             if not _ACTIVE_GUARDS:
-                current = (socket.socket.connect, socket.socket.connect_ex)
-                # If a wrapper of ours is still installed, because another
-                # patch replaced it and was later undone, keep the methods saved
-                # before it rather than saving the wrapper as the original.
-                if current[0] is not _guarded_connect or _SAVED_METHODS is None:
-                    _SAVED_METHODS = current
-                socket.socket.connect = _guarded_connect  # type: ignore[method-assign,assignment]
-                socket.socket.connect_ex = _guarded_connect_ex  # type: ignore[method-assign,assignment]
+                for name in ("connect", "connect_ex"):
+                    _INSTALLED[name] = _wrap(getattr(socket.socket, name))
+                    setattr(socket.socket, name, _INSTALLED[name])
             _ACTIVE_GUARDS.append(self)
         return self
 
@@ -203,13 +229,12 @@ class NetworkGuard(AbstractContextManager["NetworkGuard"]):
         exc: BaseException | None,
         tb: TracebackType | None,
     ) -> None:
-        global _SAVED_METHODS
         with _GUARD_LOCK:
             _ACTIVE_GUARDS.remove(self)
-            if not _ACTIVE_GUARDS and _SAVED_METHODS is not None:
-                # Restore only if nothing else has replaced the methods since,
-                # so another library's patch is never overwritten.
-                if socket.socket.connect is _guarded_connect:
-                    socket.socket.connect = _SAVED_METHODS[0]  # type: ignore[method-assign]
-                if socket.socket.connect_ex is _guarded_connect_ex:
-                    socket.socket.connect_ex = _SAVED_METHODS[1]  # type: ignore[method-assign]
+            if not _ACTIVE_GUARDS:
+                for name, wrapper in _INSTALLED.items():
+                    # Restore only if nothing else has replaced the method
+                    # since, so another library's patch is never overwritten.
+                    if getattr(socket.socket, name) is wrapper:
+                        setattr(socket.socket, name, _WRAPPED[wrapper])
+                _INSTALLED.clear()
