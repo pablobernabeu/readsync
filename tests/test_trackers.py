@@ -18,6 +18,7 @@ from typing import Any
 import pytest
 
 from readsync.trackers import (
+    MINIMAL_SAMPLE_DATA,
     EyeLinkTracker,
     NullTracker,
     _gaze_from_components,
@@ -226,6 +227,45 @@ def test_connect_ignores_leftover_sets_when_it_writes_none(
         edf_name="s01", receive_to=str(tmp_path / "s01.edf"), interest_area_files=False
     )
     assert _connect(monkeypatch, tracker).addresses == ["100.1.1.1"]
+
+
+def test_connect_keeps_pylinks_sample_fields_by_default(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    link = _Link()
+    tracker = EyeLinkTracker(receive_to=str(tmp_path / "s.edf"))
+    _connect(monkeypatch, tracker, link)
+    # pylink selected its fields, pupil area among them, on connecting.
+    assert not [c for c in link.commands if c.startswith("file_sample_data")]
+    assert "link_sample_data = LEFT,RIGHT,GAZE,STATUS" in link.commands
+    assert tracker.describe()["file_sample_data"] is None
+
+
+def test_connect_sends_the_sample_fields_a_study_asks_for(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    link = _Link()
+    tracker = EyeLinkTracker(
+        receive_to=str(tmp_path / "s.edf"), file_sample_data="left, right gaze,AREA,STATUS,gaze"
+    )
+    _connect(monkeypatch, tracker, link)
+    assert "file_sample_data = LEFT,RIGHT,GAZE,AREA,STATUS" in link.commands
+    assert tracker.describe()["file_sample_data"] == "LEFT,RIGHT,GAZE,AREA,STATUS"
+    minimal = EyeLinkTracker(file_sample_data=MINIMAL_SAMPLE_DATA)
+    assert minimal.file_sample_data == "LEFT,RIGHT,GAZE,STATUS"
+
+
+@pytest.mark.parametrize(
+    ("fields", "problem"),
+    [
+        ("LEFT,RIGHT,GAZE,PUPILSIZE", "not PUPILSIZE"),
+        ("LEFT,GAZE,AREA", "lacks RIGHT"),
+        ("", "lacks LEFT, RIGHT, GAZE"),
+    ],
+)
+def test_eyelink_refuses_sample_fields_it_cannot_send(fields: str, problem: str) -> None:
+    with pytest.raises(ValueError, match=problem):
+        EyeLinkTracker(file_sample_data=fields)
 
 
 def test_connect_raises_when_the_tracker_refuses_a_setting(

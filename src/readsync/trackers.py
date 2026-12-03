@@ -25,7 +25,7 @@ from typing import Any, Protocol, runtime_checkable
 from .dataviewer import ias_file_name, trial_end_messages, trial_start_messages, write_ias
 from .text import InterestArea
 
-__all__ = ["GazeSample", "Tracker", "NullTracker", "EyeLinkTracker"]
+__all__ = ["GazeSample", "Tracker", "NullTracker", "EyeLinkTracker", "MINIMAL_SAMPLE_DATA"]
 
 # The EyeLink reports a coordinate equal to this value when an eye is lost, for
 # example during a blink. pylink exposes it as ``pylink.MISSING_DATA``. It is
@@ -45,6 +45,24 @@ _USABLE_EYES: dict[str | None, tuple[int, ...]] = {
 # The TRIAL_RESULT that closes a trial, by the status the session gives it:
 # pylink's TRIAL_OK and TRIAL_ERROR. A trial without a status counts as completed.
 _TRIAL_RESULTS: dict[object, int] = {None: 0, "completed": 0, "aborted": -1}
+
+#: The sample fields of a minimal data file: the gaze of each recorded eye and
+#: the status flags, without pupil size. Pass it as ``file_sample_data`` to
+#: :class:`EyeLinkTracker` where a study's approval asks for the minimum.
+MINIMAL_SAMPLE_DATA = "LEFT,RIGHT,GAZE,STATUS"
+
+# The fields that pylink sends or documents for file_sample_data, and RAW, which
+# SR Research's examples add on EyeLink 1000 and later trackers.
+_SAMPLE_FIELDS = frozenset(
+    {
+        "LEFT", "RIGHT", "GAZE", "GAZERES", "HREF", "PUPIL", "RAW", "AREA",
+        "HTARGET", "STATUS", "BUTTON", "INPUT",
+    }
+)
+# The session reads gaze alone from the link.
+_LINK_SAMPLE_DATA = "LEFT,RIGHT,GAZE,STATUS"
+_FILE_EVENT_FILTER = "LEFT,RIGHT,FIXATION,SACCADE,BLINK,MESSAGE,BUTTON,INPUT"
+_PARSE_TYPE = "GAZE"
 
 
 @dataclass(frozen=True)
@@ -127,6 +145,28 @@ def _validate_edf_name(name: str) -> str:
             f"starting with an underscore, optionally with a .edf suffix. Got {name!r}"
         )
     return f"{stem}.edf"
+
+
+def _sample_fields(fields: str) -> str:
+    """Check a ``file_sample_data`` list and return it as it is sent.
+
+    The names may be separated by commas or spaces, as pylink documents, and
+    are compared ignoring case. A repeated name is kept once.
+    """
+    names = list(dict.fromkeys(name for name in re.split(r"[,\s]+", fields.upper()) if name))
+    unknown = [name for name in names if name not in _SAMPLE_FIELDS]
+    if unknown:
+        raise ValueError(
+            f"file_sample_data can name only {', '.join(sorted(_SAMPLE_FIELDS))}, "
+            f"not {', '.join(unknown)}"
+        )
+    missing = [name for name in ("LEFT", "RIGHT", "GAZE") if name not in names]
+    if missing:
+        raise ValueError(
+            f"file_sample_data lacks {', '.join(missing)}. It must include LEFT, RIGHT "
+            "and GAZE, so that the data file keeps the gaze of every recorded eye."
+        )
+    return ",".join(names)
 
 
 def _gaze_from_components(
@@ -226,6 +266,15 @@ class EyeLinkTracker:
         eye, a sample without that eye's data is invalid, and
         :meth:`start_recording` raises ``RuntimeError`` when the tracker does
         not record that eye. The data file keeps every recorded eye either way.
+    file_sample_data:
+        The sample fields saved in the data file, as a list such as
+        ``"LEFT,RIGHT,GAZE,AREA,STATUS"``. With ``None``, the fields that pylink
+        selects on connecting stay in place. pylink 2.2 selects pupil area
+        (``AREA``) among them, which pupil-size analyses need and which cannot
+        be added after the session. Pass :data:`MINIMAL_SAMPLE_DATA` where a
+        study's approval asks for the minimum. A list must include
+        ``LEFT``, ``RIGHT`` and ``GAZE``, and an unknown field raises
+        ``ValueError``.
     """
 
     def __init__(
@@ -242,6 +291,7 @@ class EyeLinkTracker:
         dummy: bool = False,
         interest_area_files: bool = True,
         eye: str | None = None,
+        file_sample_data: str | None = None,
     ) -> None:
         if eye not in (None, "left", "right"):
             raise ValueError(f"eye must be 'left', 'right' or None, got {eye!r}")
@@ -260,6 +310,9 @@ class EyeLinkTracker:
         self.dummy = dummy
         self.interest_area_files = interest_area_files
         self.eye = eye
+        self.file_sample_data = (
+            None if file_sample_data is None else _sample_fields(file_sample_data)
+        )
         self._pylink: Any = None
         self._link: Any = None
         self._missing: float = _MISSING_DATA
@@ -331,16 +384,11 @@ class EyeLinkTracker:
         self._command(f"calibration_type = {self.calibration}")
         self._command(f"screen_pixel_coords = {coords}")
         self._link.sendMessage(f"DISPLAY_COORDS {coords}")
-        self._command("recording_parse_type = GAZE")
-        self._command(
-            "file_event_filter = "
-            "LEFT,RIGHT,FIXATION,SACCADE,BLINK,MESSAGE,BUTTON,INPUT"
-        )
-        # Pupil area and gaze-resolution channels are excluded as a
-        # data-minimisation default, so the record holds gaze coordinates and
-        # status alone. Re-enable them per protocol where a study needs them.
-        self._command("file_sample_data = LEFT,RIGHT,GAZE,STATUS")
-        self._command("link_sample_data = LEFT,RIGHT,GAZE,STATUS")
+        self._command(f"recording_parse_type = {_PARSE_TYPE}")
+        self._command(f"file_event_filter = {_FILE_EVENT_FILTER}")
+        if self.file_sample_data is not None:
+            self._command(f"file_sample_data = {self.file_sample_data}")
+        self._command(f"link_sample_data = {_LINK_SAMPLE_DATA}")
 
     def _command(self, command: str) -> None:
         """Send a configuration command, or raise ``RuntimeError`` if it is refused."""
@@ -503,6 +551,7 @@ class EyeLinkTracker:
             "eye": self.eye,
             "edf": self.edf_name,
             "dummy": self.dummy,
+            "file_sample_data": self.file_sample_data,
         }
 
     def end_trial(self, variables: Mapping[str, object] | None = None) -> None:
