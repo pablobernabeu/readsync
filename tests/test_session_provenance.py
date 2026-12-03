@@ -87,6 +87,12 @@ def test_session_start_records_a_hash_of_each_passage_text(tmp_path: Path) -> No
     }
 
 
+def test_the_digest_is_of_the_raw_text_in_utf8(tmp_path: Path) -> None:
+    text = "  Ça coûte 5 €.\n"
+    start = _session_start(tmp_path, [Passage(id="p1", text=text)])
+    assert start["passages_sha256"] == {"p1": hashlib.sha256(text.encode("utf-8")).hexdigest()}
+
+
 class _Recorder(NullTracker):
     def __init__(self) -> None:
         super().__init__()
