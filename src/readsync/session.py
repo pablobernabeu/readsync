@@ -204,8 +204,8 @@ class ReadingSession:
         self.tracker = tracker
         self.presenter = presenter
         self.log = log
-        self.marker_sink = marker_sink or NullMarkerSink()
-        self.layout = layout or FixedWidthLayout()
+        self.marker_sink = marker_sink if marker_sink is not None else NullMarkerSink()
+        self.layout = layout if layout is not None else FixedWidthLayout()
         self.offline = offline
         self._last_calibration: str | None = None
 

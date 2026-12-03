@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from readsync.markers import NullMarkerSink
+from readsync.markers import Marker, NullMarkerSink
 from readsync.security import new_data_key
 from readsync.session import HeadlessPresenter, ReadingSession
 from readsync.stimuli import Question, StimulusItem
@@ -559,3 +559,39 @@ def test_a_reported_drift_status_decides_whether_a_recalibration_is_logged(
     assert [e["type"] for e in events].count("calibration") == 1
     assert next(e for e in events if e["type"] == "drift_check")["status"] == 0
     assert next(e for e in events if e["type"] == "session_start")["tracker"] == {"backend": "test"}
+
+
+def test_a_marker_sink_that_is_falsy_is_used_as_given(tmp_path: Path) -> None:
+    class _Queue(list[Marker]):
+        """A sink that holds its markers and is falsy until the first one."""
+
+        def send(self, marker: Marker) -> None:
+            self.append(marker)
+
+    sink = _Queue()
+    session = ReadingSession(
+        participant="p",
+        tracker=NullTracker(),
+        presenter=HeadlessPresenter(seconds_per_passage=0.1),
+        log=EventLog(tmp_path / "s.log", key=new_data_key()),
+        marker_sink=sink,
+    )
+    session.run([Passage(id="p1", text="a")])
+    assert session.marker_sink is sink
+    assert sink[0].label == "passage_onset"
+
+
+def test_a_layout_that_is_falsy_is_used_as_given(tmp_path: Path) -> None:
+    class _Falsy(FixedWidthLayout):
+        def __bool__(self) -> bool:
+            return False
+
+    layout = _Falsy(char_width=12)
+    session = ReadingSession(
+        participant="p",
+        tracker=NullTracker(),
+        presenter=HeadlessPresenter(),
+        log=EventLog(tmp_path / "s.log", key=new_data_key()),
+        layout=layout,
+    )
+    assert session.layout is layout
