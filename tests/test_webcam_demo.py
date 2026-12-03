@@ -178,6 +178,13 @@ def _centre(demo: ModuleType, area: Any) -> tuple[float, float]:
     return nx * (width - 1), ny * (height - 1)
 
 
+def _at_word(demo: ModuleType, word: int, *, drift: float = 0.0) -> GazeSignals:
+    """Signals whose gaze falls on the centre of a word of the passage, with the given drift."""
+    area = demo.interest_areas(Passage(id="p1", text=_TEXT).words, demo.LAYOUT)[word]
+    nx, ny = _centre(demo, area)
+    return _gaze(nx / (demo.WIDTH - 1), ny / (demo.HEIGHT - 1), drift=drift)
+
+
 def _logged(demo: ModuleType, area: Any) -> tuple[float, float]:
     x, y = _centre(demo, area)
     return round(x, 1), round(y, 1)
@@ -198,6 +205,26 @@ def test_gaze_rows_and_word_entries_take_each_frames_own_estimate(
     assert [e["word"] for e in reading.of_type("word_enter")] == [0, 5]
     # The dot is smoothed, so it lags behind the reader's jump to word 5.
     assert reading.dots[0][2][0] < _drawn(demo, words[5])[0]
+
+
+def test_the_highlighted_word_follows_the_smoothed_dot(
+    demo: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    boxes: list[tuple[Any, Any]] = []
+    real_rectangle = demo.cv2.rectangle
+
+    def rectangle(canvas: Any, corner: Any, opposite: Any, colour: Any, *args: Any) -> Any:
+        if colour == (0, 215, 255):  # the highlight
+            boxes.append((corner, opposite))
+        return real_rectangle(canvas, corner, opposite, colour, *args)
+
+    monkeypatch.setattr(demo.cv2, "rectangle", rectangle)
+    reading = _read(demo, monkeypatch, tmp_path, [[0, 0, 5]])
+    under_dot = next(area for area in reading.areas[0] if area.contains(*reading.dots[0][2]))
+    assert len(boxes) == 3
+    assert boxes[2] == ((under_dot.x1, under_dot.y1), (under_dot.x2, under_dot.y2))
+    # The dot lags behind the reader's jump, so the box is not yet on word 5.
+    assert under_dot.word.index != 5
 
 
 def test_the_smoothing_starts_afresh_with_each_passage(
@@ -233,6 +260,27 @@ def test_gaze_beyond_the_edge_of_the_window_is_invalid(
     assert (row["x"], row["valid"]) == (demo.WIDTH - 1, False)
     assert reading.notes[0] == ["your gaze is off the window"]
     assert reading.of_type("word_enter") == []
+
+
+@pytest.mark.parametrize("point", [(0.5, 1.3), (0.5, -0.2), (-0.1, 0.5)])
+def test_gaze_beyond_the_other_edges_of_the_window_is_invalid(
+    demo: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, point: tuple[float, float]
+) -> None:
+    reading = _read(demo, monkeypatch, tmp_path, [[_gaze(*point)]])
+    (row,) = reading.of_type("gaze")
+    assert row["valid"] is False
+    assert reading.notes[0] == ["your gaze is off the window"]
+    assert reading.of_type("word_enter") == []
+
+
+def test_gaze_is_invalid_once_the_head_turns_beyond_the_calibrated_range(
+    demo: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    reading = _read(demo, monkeypatch, tmp_path, [[_at_word(demo, 1, drift=12.5)]])
+    (row,) = reading.of_type("gaze")
+    assert row["valid"] is False
+    assert reading.of_type("word_enter") == []
+    assert reading.notes[0] == ["you have moved; press C to recalibrate"]
 
 
 def test_the_summary_gives_the_share_of_valid_gaze_rows(demo: ModuleType) -> None:
