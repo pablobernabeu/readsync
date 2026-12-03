@@ -80,7 +80,7 @@ def main() -> None:
     else:
         print(f"recorded {result.n_events} events for {result.participant}")
     out = log_to_csv(log, f"export/{participant}-s1.csv")
-    interest_areas_to_csv(items, "export/interest_areas.csv", layout)
+    interest_areas_to_csv(items, "export/interest_areas.csv", layout, log=log)
     # No rate is given, so each passage's loss is measured against the frames
     # it polled, which its passage_offset records. One new sample per frame is
     # right for NullTracker, which returns a sample at every frame, and for an
