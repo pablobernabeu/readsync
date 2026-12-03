@@ -92,6 +92,8 @@ class _Link(_FakeLink):
         self.commands: list[str] = []
         self.command_results: dict[str, int] = {}
         self.open_result = 0
+        self.start_result = 0
+        self.eyes = 2
         self.connected = 1
         self.break_pressed = 0
         self.drift_statuses: list[int] = []
@@ -120,6 +122,16 @@ class _Link(_FakeLink):
     def sendCommand(self, command: str) -> int:
         self.commands.append(command)
         return self.command_results.get(command, 0)
+
+    def startRecording(self, samples: int, events: int, link_samples: int, link_events: int) -> int:
+        self.calls.append("startRecording")
+        return self.start_result
+
+    def eyeAvailable(self) -> int:
+        return self.eyes
+
+    def stopRecording(self) -> None:
+        self.calls.append("stopRecording")
 
     def closeDataFile(self) -> int:
         self.calls.append("closeDataFile")
@@ -150,6 +162,15 @@ class _Pylink:
 
     def msecDelay(self, ms: int) -> None:
         return None
+
+    def pumpDelay(self, ms: int) -> None:
+        self.link.calls.append(f"pumpDelay {ms}")
+
+    def beginRealTimeMode(self, ms: int) -> None:
+        self.link.calls.append("beginRealTimeMode")
+
+    def endRealTimeMode(self) -> None:
+        self.link.calls.append("endRealTimeMode")
 
 
 def _connect(
@@ -348,6 +369,38 @@ def test_drift_correct_stops_on_a_lost_link_or_a_break_key(connected: int, press
     with pytest.raises(RuntimeError, match="link was lost, or pylink reported a break"):
         tracker.drift_correct()
     assert link.calls == []
+
+
+@pytest.mark.parametrize(
+    ("eye", "recorded", "usable"),
+    [
+        (None, 0, True), (None, 1, True), (None, 2, True), (None, -1, False),
+        ("left", 0, True), ("left", 1, False), ("left", 2, True), ("left", -1, False),
+        ("right", 0, False), ("right", 1, True), ("right", 2, True), ("right", -1, False),
+    ],
+)
+def test_start_recording_checks_that_the_eye_used_is_recorded(
+    eye: str | None, recorded: int, usable: bool
+) -> None:
+    tracker, link = _linked_tracker(eye=eye)
+    link.eyes = recorded  # eyeAvailable(): 0 left, 1 right, 2 both, -1 none
+    started = ["setOfflineMode", "startRecording", "beginRealTimeMode", "pumpDelay 100"]
+    if usable:
+        tracker.start_recording()
+        assert link.calls == started
+    else:
+        with pytest.raises(RuntimeError, match="every sample would be invalid"):
+            tracker.start_recording()
+        # Recording stops, and real-time mode ends, before the error.
+        assert link.calls == [*started, "pumpDelay 100", "stopRecording", "endRealTimeMode"]
+
+
+def test_start_recording_raises_when_recording_does_not_start() -> None:
+    tracker, link = _linked_tracker()
+    link.start_result = 1
+    with pytest.raises(RuntimeError, match="startRecording failed with code 1"):
+        tracker.start_recording()
+    assert link.calls == ["setOfflineMode", "startRecording"]
 
 
 def test_eyelink_builds_calibration_graphics_from_the_connected_link() -> None:

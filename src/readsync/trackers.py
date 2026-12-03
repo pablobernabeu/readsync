@@ -32,6 +32,16 @@ __all__ = ["GazeSample", "Tracker", "NullTracker", "EyeLinkTracker"]
 # repeated here so the validity logic can be tested without the SDK.
 _MISSING_DATA = -32768.0
 
+# The eyes recorded, by the code that pylink's eyeAvailable() returns: LEFT_EYE,
+# RIGHT_EYE and BINOCULAR. It returns -1 when no eye is recorded.
+_RECORDED_EYES = {0: "the left eye", 1: "the right eye", 2: "both eyes"}
+# The codes under which the eye that drives the session's events is recorded.
+_USABLE_EYES: dict[str | None, tuple[int, ...]] = {
+    None: (0, 1, 2),
+    "left": (0, 2),
+    "right": (1, 2),
+}
+
 
 @dataclass(frozen=True)
 class GazeSample:
@@ -209,8 +219,9 @@ class EyeLinkTracker:
         The eye whose gaze drives the session's word and region events:
         ``"left"``, ``"right"`` or ``None``. With ``None``, a binocular sample
         uses the right eye and a monocular one the eye recorded. With a named
-        eye, a sample without that eye's data is invalid. The data file keeps
-        every recorded eye either way.
+        eye, a sample without that eye's data is invalid, and
+        :meth:`start_recording` raises ``RuntimeError`` when the tracker does
+        not record that eye. The data file keeps every recorded eye either way.
     """
 
     def __init__(
@@ -404,7 +415,14 @@ class EyeLinkTracker:
                 continue
         return None
 
-    def start_recording(self) -> None:  # pragma: no cover - requires the host
+    def start_recording(self) -> None:
+        """Start recording and check that the eye the session uses is recorded.
+
+        As in SR Research's examples, the eyes recorded are read once samples
+        have had 100 ms to arrive. When no eye is recorded, or ``eye`` names one
+        that is not, recording stops and ``RuntimeError`` is raised, because
+        every sample would be invalid.
+        """
         if self._link is None:
             raise RuntimeError("connect() must be called before start_recording()")
         self._link.setOfflineMode()
@@ -414,6 +432,15 @@ class EyeLinkTracker:
         self._pylink.beginRealTimeMode(100)
         # Let a few samples arrive before the passage is drawn.
         self._pylink.pumpDelay(100)
+        recorded = int(self._link.eyeAvailable())
+        if recorded not in _USABLE_EYES[self.eye]:
+            # SR Research's examples stop recording before abandoning a trial.
+            self.stop_recording()
+            if recorded in _RECORDED_EYES:
+                problem = f"eye={self.eye!r}, but the EyeLink records {_RECORDED_EYES[recorded]}"
+            else:
+                problem = "the EyeLink records no eye"
+            raise RuntimeError(f"{problem}, so every sample would be invalid")
 
     def poll(self, t: float) -> GazeSample | None:
         if self._link is None:
@@ -479,7 +506,7 @@ class EyeLinkTracker:
         for message in trial_end_messages(variables):
             self.send_message(message)
 
-    def stop_recording(self) -> None:  # pragma: no cover - requires the host
+    def stop_recording(self) -> None:
         if self._link is None:
             return
         self._pylink.pumpDelay(100)
