@@ -312,9 +312,9 @@ def _run_main(
     """Run the demo's ``main`` over one passage and return the events in its log.
 
     The events are read from the log itself, since the CSV export may leave out
-    fields such as ``started_utc``. Every key press is SPACE, so each calibration
-    target takes one sample, the calibration is accepted and the passage is shown
-    for one frame.
+    fields such as ``started_utc``. With one sample per target and no settling
+    time, each calibration target takes one frame. Every key press is SPACE, so
+    the calibration is accepted and the passage is shown for one frame.
     """
     logs: list[EventLog] = []
 
