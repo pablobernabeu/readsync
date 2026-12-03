@@ -450,6 +450,7 @@ def test_the_session_start_records_the_software_and_materials(
     }
     assert start["started_utc"] == "2026-01-02T03:04:05Z"
     assert start["layout"] == asdict(demo.LAYOUT)
+    assert start["trigger_codes"] == {}
     assert start["passages_sha256"] == {
         "p1": hashlib.sha256(_TEXT.encode("utf-8")).hexdigest()
     }

@@ -138,10 +138,12 @@ def _provenance(passages: list) -> dict[str, object]:
     The fields are those that :class:`readsync.ReadingSession` records, computed
     in the same way. ``planned`` gives the passage ids in the order the passages
     are to be shown. ``load_stimulus_set`` refuses an id that appears twice, so
-    each id names one text.
+    each id names one text. The demo sends no markers, so its table of trigger
+    codes is empty.
     """
     return {
         "planned": [p.id for p in passages],
+        "trigger_codes": {},
         "passages_sha256": {
             p.id: hashlib.sha256(p.text.encode("utf-8")).hexdigest() for p in passages
         },
