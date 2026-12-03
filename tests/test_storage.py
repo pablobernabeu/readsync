@@ -130,6 +130,15 @@ def test_an_unterminated_last_record_survives_the_next_append(tmp_path: Path) ->
     assert EventLog(log.path, key=key).head == reopened.head
 
 
+def test_a_log_file_left_empty_opens_and_takes_records(tmp_path: Path) -> None:
+    path = tmp_path / "s.log"
+    path.touch()  # a first append that failed after opening the file leaves it empty
+    log = EventLog(path, key=new_data_key())
+    log.append({"type": "a"})
+    assert path.read_bytes().count(b"\n") == 1
+    assert [e["type"] for e in log.events()] == ["a"]
+
+
 def _fail_writes(monkeypatch: pytest.MonkeyPatch, *, keep: float, error: BaseException) -> None:
     """Make each write to a file opened through ``Path.open`` store the share
     ``keep`` of its data and then raise ``error``."""
