@@ -249,6 +249,20 @@ def _integer(value: object, what: str, where: str) -> int:
     return value
 
 
+def _list(item: dict[str, Any], key: str, where: str) -> list[Any]:
+    """Return the list under ``key``, counting a missing or null value as empty.
+
+    A spreadsheet export writes null for an empty cell, as it does for an item
+    without a question.
+    """
+    value = item.get(key)
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise ValueError(f"{where}: {key!r} must be a list, got {value!r}")
+    return value
+
+
 def _check_fields(
     where: str, raw: dict[str, Any], known: frozenset[str], *, strict: bool
 ) -> None:
@@ -286,6 +300,11 @@ def _items(data: Any) -> list[dict[str, Any]]:
             raise ValueError("stimulus object must have an 'items' or 'passages' list")
     else:
         raw = data
+    if not isinstance(raw, list):
+        raise ValueError(
+            "a stimulus file must hold a list of items or an object with an 'items' "
+            f"or 'passages' list, got {raw!r}"
+        )
     items: Iterable[object] = raw
     out: list[dict[str, Any]] = []
     for index, item in enumerate(items):
@@ -330,12 +349,17 @@ def _parse_regions(item: dict[str, Any], passage: Passage) -> list[Region]:
     """
     regions: list[Region] = []
     seen: set[str] = set()
-    for raw in item.get("regions", []):
+    for raw in _list(item, "regions", f"item {passage.id!r}"):
         if not isinstance(raw, dict):
             raise ValueError(f"item {passage.id!r}: each region must be an object, got {raw!r}")
         _check_fields(
             f"item {passage.id!r}: region {raw.get('id')!r}", raw, _REGION_FIELDS, strict=True
         )
+        missing = sorted({"id", "start", "end", "layer"} - set(raw))
+        if missing:
+            raise ValueError(
+                f"item {passage.id!r}: region {raw.get('id')!r} lacks {', '.join(missing)}"
+            )
         region_id = _check_id("region", raw["id"], passage.id)
         where = f"item {passage.id!r}: region {region_id!r}"
         region = Region(
@@ -380,7 +404,7 @@ def _parse_questions(
         )
     if item.get("answer") is not None and item.get("question") is None:
         raise ValueError(f"{where}: 'answer' is given without a 'question'")
-    raw_questions = list(item.get("questions", []))
+    raw_questions = list(_list(item, "questions", where))
     if not raw_questions and item.get("question") is not None:
         raw_questions = [
             {"id": f"{passage.id}-q1", "text": item["question"], "answer": item.get("answer")}
@@ -392,6 +416,8 @@ def _parse_questions(
         if not isinstance(raw, dict):
             raise ValueError(f"{where}: question {index} must be an object, got {raw!r}")
         _check_fields(f"{where}: question {index}", raw, _QUESTION_FIELDS, strict=True)
+        if "text" not in raw:
+            raise ValueError(f"{where}: question {index} has no 'text'")
         answer = raw.get("answer")
         if not isinstance(answer, bool):
             # bool(...) would turn any non-empty value, "no" included, into
@@ -481,9 +507,7 @@ def _parse_word_zipf(item: dict[str, Any], passage: Passage) -> dict[int, float]
     out of the map.
     """
     where = f"item {passage.id!r}"
-    entries = item.get("words", [])
-    if not isinstance(entries, list):
-        raise ValueError(f"{where}: 'words' must be a list")
+    entries = _list(item, "words", where)
     n = len(passage.words)
     word_zipf: dict[int, float] = {}
     seen: set[int] = set()
@@ -523,7 +547,9 @@ def load_stimulus_set(path: str | Path) -> StimulusSet:
 
     Missing metadata fields default to empty values, and missing item annotation
     leaves ``condition``, ``target_index`` and the property maps empty, so a plain
-    passage list still loads as a set with unannotated items. Raises
+    passage list still loads as a set with unannotated items. An optional field
+    of an item that is null counts as missing, as does a null ``citation``,
+    because a spreadsheet export writes null for an empty cell. Raises
     ``ValueError`` for a file that breaks the format, and warns with a
     ``UserWarning`` about each unknown field of the set or of an item that it
     ignores.
@@ -537,7 +563,11 @@ def load_stimulus_set(path: str | Path) -> StimulusSet:
     for item in raw_items:
         passage = Passage(id=str(item["id"]), text=_nfc(item["text"]))
         _check_fields(f"item {passage.id!r}", item, _ITEM_FIELDS, strict=False)
-        target = item.get("target") or {}
+        target = item.get("target")
+        if target is None:
+            target = {}
+        elif not isinstance(target, dict):
+            raise ValueError(f"item {passage.id!r}: 'target' must be an object, got {target!r}")
         properties = {k: v for k, v in target.items() if k != "word_index"}
         if "pair" in item:
             properties["pair"] = item["pair"]
@@ -545,7 +575,9 @@ def load_stimulus_set(path: str | Path) -> StimulusSet:
         word_zipf = _parse_word_zipf(item, passage)
         regions = _parse_regions(item, passage)
         questions = _parse_questions(item, passage, regions)
-        position = str(item.get("question_position", "after"))
+        position = item.get("question_position")
+        if position is None:
+            position = "after"
         if position not in ("before", "after"):
             raise ValueError(
                 f"item {passage.id!r}: question_position must be 'before' or "
@@ -570,9 +602,15 @@ def load_stimulus_set(path: str | Path) -> StimulusSet:
                 answer=questions[0].answer if questions else None,
             )
         )
-    citation = meta.get("citation", [])
-    if isinstance(citation, str):
+    citation = meta.get("citation")
+    if citation is None:
+        citation = []
+    elif isinstance(citation, str):
         citation = [citation]
+    elif not isinstance(citation, list):
+        raise ValueError(
+            f"stimulus file: 'citation' must be a string or a list, got {citation!r}"
+        )
     return StimulusSet(
         name=str(meta.get("name", "")),
         language=str(meta.get("language", "")),

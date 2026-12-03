@@ -564,6 +564,23 @@ def test_the_browser_demo_uses_the_bundled_frequency_set() -> None:
         ),
         ([{"id": "a", "text": "one two", "regions": ["r"]}], "each region must be an object"),
         ([{"id": "a", "text": "one two", "questions": ["Q?"]}], "question 1 must be an object"),
+        # A missing field or a value of the wrong shape is a ValueError too.
+        (
+            [{"id": "a", "text": "one two", "regions": [{"id": "r", "end": 2, "layer": "x"}]}],
+            "region 'r' lacks start",
+        ),
+        (
+            [{"id": "a", "text": "one two", "regions": [{"start": 0, "end": 2}]}],
+            "region None lacks id, layer",
+        ),
+        (
+            [{"id": "a", "text": "one two", "questions": [{"id": "q", "answer": True}]}],
+            "question 1 has no 'text'",
+        ),
+        ([{"id": "a", "text": "one two", "regions": 5}], "'regions' must be a list"),
+        ([{"id": "a", "text": "one two", "questions": 5}], "'questions' must be a list"),
+        ([{"id": "a", "text": "one two", "target": "two"}], "'target' must be an object"),
+        ([{"id": "a", "text": "one two", "target": 0}], "'target' must be an object, got 0"),
     ],
 )
 def test_loader_refuses_inconsistent_items(
@@ -612,6 +629,41 @@ def test_null_question_and_answer_mean_no_question(tmp_path: Path) -> None:
     item = {"id": "a", "text": "one two", "question": None, "answer": None}
     path.write_text(json.dumps({"items": [item]}), encoding="utf-8")
     assert load_stimulus_set(path).items[0].questions == []
+
+
+def test_null_lists_mean_no_annotation(tmp_path: Path) -> None:
+    path = tmp_path / "set.json"
+    item = {"id": "a", "text": "one two", "words": None, "regions": None, "questions": None}
+    path.write_text(json.dumps({"citation": None, "items": [item]}), encoding="utf-8")
+    stim = load_stimulus_set(path)
+    assert stim.citation == []
+    assert (stim.items[0].word_zipf, stim.items[0].regions, stim.items[0].questions) == (
+        {}, [], []
+    )
+
+
+def test_a_null_question_position_means_after(tmp_path: Path) -> None:
+    item = {"id": "a", "text": "one two", "question": "Two?", "answer": True,
+            "question_position": None}
+    assert _set_of(tmp_path, [item]).items[0].question_position == "after"
+
+
+@pytest.mark.parametrize(
+    ("data", "message"),
+    [
+        (5, "must hold a list of items"),
+        (None, "must hold a list of items"),
+        ({"items": 5}, "must hold a list of items"),
+        ({"citation": 5, "items": [{"id": "a", "text": "one"}]}, "'citation' must be"),
+    ],
+)
+def test_a_file_of_the_wrong_shape_raises_value_error(
+    tmp_path: Path, data: object, message: str
+) -> None:
+    path = tmp_path / "set.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(ValueError, match=message):
+        load_stimulus_set(path)
 
 
 def test_decomposed_text_and_questions_load_in_nfc_form(tmp_path: Path) -> None:
