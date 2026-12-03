@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import contextlib
 import socket
+from collections.abc import Iterator
+from typing import Any
 
 import pytest
 
@@ -15,6 +18,18 @@ from readsync.security import (
     new_data_key,
     pseudonymise,
 )
+
+
+@contextlib.contextmanager
+def _refusing_address() -> Iterator[Any]:
+    """A loopback address that refuses connections while the test holds it.
+
+    The socket is bound but not listening, so a connection to it is refused,
+    and nothing else can take its port meanwhile.
+    """
+    with socket.socket() as held:
+        held.bind(("127.0.0.1", 0))
+        yield held.getsockname()
 
 
 def test_pseudonym_is_stable_and_key_dependent() -> None:
@@ -191,11 +206,13 @@ def test_a_wrapper_left_installed_by_another_patch_is_not_saved_as_the_original(
         patcher = mock.patch.object(socket.socket, "connect", guarded)
         patcher.start()
     patcher.stop()  # puts the guard's wrapper back after the guard has exited
-    with NetworkGuard():
-        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        with pytest.raises(ConnectionRefusedError):
-            sock.connect(("127.0.0.1", 9))  # loopback is allowed and must not recurse
-        sock.close()
+    with (
+        _refusing_address() as address,
+        NetworkGuard(),
+        socket.socket() as sock,
+        pytest.raises(ConnectionRefusedError),
+    ):
+        sock.connect(address)  # loopback is allowed and must not recurse
     assert socket.socket.connect is original
 
 
@@ -207,14 +224,10 @@ def test_a_connect_ex_wrapper_left_by_another_patch_is_not_saved_as_the_original
         patcher = mock.patch.object(socket.socket, "connect_ex", socket.socket.connect_ex)
         patcher.start()
     patcher.stop()  # puts the guard's connect_ex wrapper back after the guard has exited
-    with NetworkGuard():
-        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        try:
-            # Loopback is allowed, so the real connect_ex must run and report
-            # the refused connection.
-            assert sock.connect_ex(("127.0.0.1", 9)) != 0
-        finally:
-            sock.close()
+    with _refusing_address() as address, NetworkGuard(), socket.socket() as sock:
+        # Loopback is allowed, so the real connect_ex must run and report the
+        # refused connection.
+        assert sock.connect_ex(address) != 0
     assert socket.socket.connect_ex is original
 
 
