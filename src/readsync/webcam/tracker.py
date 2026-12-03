@@ -12,6 +12,7 @@ limiting, confidence gating and pixel scaling, runs without a camera.
 from __future__ import annotations
 
 import hashlib
+import importlib.metadata
 import math
 import time
 from collections.abc import Sequence
@@ -170,6 +171,11 @@ class WebcamTracker:
         :meth:`connect` then raises. ``None`` skips the wait, which lets a
         session run without a camera, for example to try out a script, and the
         session then records no gaze.
+    calibration_note:
+        The outcome of a calibration fitted before the session, such as the
+        cross-validated error of the gaze model. The session logs it as its
+        ``calibration`` event. An estimator that calibrates during the session
+        and sets its own ``last_calibration_message`` takes precedence.
     """
 
     def __init__(
@@ -182,6 +188,7 @@ class WebcamTracker:
         min_confidence: float = 0.5,
         device_index: int = 0,
         frame_timeout: float | None = 5.0,
+        calibration_note: str | None = None,
     ) -> None:
         if max_rate_hz <= 0:
             raise ValueError("max_rate_hz must be positive")
@@ -192,7 +199,9 @@ class WebcamTracker:
         self.screen_size = screen_size
         self.min_confidence = min_confidence
         self.device_index = device_index
+        self.max_rate_hz = max_rate_hz
         self.frame_timeout = frame_timeout
+        self.calibration_note = calibration_note
         self._camera = camera
         self._min_interval = 1.0 / max_rate_hz
         self._recording = False
@@ -234,6 +243,28 @@ class WebcamTracker:
         calibrate = getattr(self.estimator, "calibrate", None)
         if callable(calibrate):
             calibrate()
+
+    @property
+    def last_calibration_message(self) -> str | None:
+        """The calibration outcome that the session logs, or ``None``."""
+        message = getattr(self.estimator, "last_calibration_message", None)
+        return str(message) if message is not None else self.calibration_note
+
+    def describe(self) -> dict[str, object]:
+        """The settings the session records with its start.
+
+        ``estimator`` holds the estimator's own description where it offers
+        ``describe``, and otherwise its class name.
+        """
+        describe = getattr(self.estimator, "describe", None)
+        return {
+            "backend": "webcam",
+            "screen_size": list(self.screen_size),
+            "max_rate_hz": self.max_rate_hz,
+            "min_confidence": self.min_confidence,
+            "frame_timeout": self.frame_timeout,
+            "estimator": describe() if callable(describe) else type(self.estimator).__name__,
+        }
 
     def start_recording(self) -> None:
         self._recording = True
@@ -367,6 +398,15 @@ class AffineCalibration:
         ay, by, cy = self._cy
         return ax * fx + bx * fy + cx, ay * fx + by * fy + cy
 
+    def describe(self) -> dict[str, object]:
+        """The fitted map, with the term that each coefficient multiplies."""
+        return {
+            "model": "affine",
+            "terms": ["fx", "fy", "1"],
+            "coeffs_x": list(self._cx),
+            "coeffs_y": list(self._cy),
+        }
+
 
 class PolynomialCalibration:
     """A polynomial map from an eye feature to normalised gaze.
@@ -393,6 +433,15 @@ class PolynomialCalibration:
         """Monomials ``fx**i * fy**j`` for all ``i + j <= degree``."""
         return [
             fx**i * fy ** (total - i)
+            for total in range(degree + 1)
+            for i in range(total + 1)
+        ]
+
+    @staticmethod
+    def _term_names(degree: int) -> list[str]:
+        """Names of the monomials of :meth:`_terms`, in the same order."""
+        return [
+            "*".join(["fx"] * i + ["fy"] * (total - i)) or "1"
             for total in range(degree + 1)
             for i in range(total + 1)
         ]
@@ -425,6 +474,16 @@ class PolynomialCalibration:
         nx = sum(c * t for c, t in zip(self._cx, terms, strict=True))
         ny = sum(c * t for c, t in zip(self._cy, terms, strict=True))
         return nx, ny
+
+    def describe(self) -> dict[str, object]:
+        """The fitted map, with the term that each coefficient multiplies."""
+        return {
+            "model": "polynomial",
+            "degree": self._degree,
+            "terms": self._term_names(self._degree),
+            "coeffs_x": list(self._cx),
+            "coeffs_y": list(self._cy),
+        }
 
 
 @dataclass(frozen=True)
@@ -665,6 +724,38 @@ class MediaPipeIrisEstimator:
         else:
             yaw = pitch = roll = 0.0
         return GazeSignals((rx + lx) / 2.0, (ry + ly) / 2.0, yaw, pitch, roll, openness)
+
+    def describe(self) -> dict[str, object]:
+        """The estimator's settings and its map to the screen, for the session record.
+
+        The model file is named by its file name and SHA-256, which identify the
+        model without recording the experimenter's directories. The digest is
+        ``None`` when the file is missing, and the mediapipe version is ``None``
+        when mediapipe is not installed. ``mapping`` describes ``model``, or
+        else ``calibration``, and is ``None`` when the estimator has neither.
+        """
+        mapping: object = self.model if self.model is not None else self.calibration
+        described: object = None
+        if mapping is not None:
+            describe = getattr(mapping, "describe", None)
+            described = describe() if callable(describe) else type(mapping).__name__
+        path = Path(self.model_path)
+        try:
+            mediapipe: str | None = importlib.metadata.version("mediapipe")
+        except importlib.metadata.PackageNotFoundError:
+            mediapipe = None
+        return {
+            "estimator": "mediapipe-face-landmarker",
+            "mediapipe": mediapipe,
+            "model_file": path.name,
+            "model_sha256": (
+                hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
+            ),
+            "num_faces": self.num_faces,
+            "blink_openness": self.blink_openness,
+            "max_pose_drift_deg": self.max_pose_drift_deg,
+            "mapping": described,
+        }
 
     def estimate_from_signals(self, signals: GazeSignals) -> tuple[float, float, float] | None:
         """Map one frame's signals to ``(nx, ny, confidence)``."""

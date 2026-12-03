@@ -39,10 +39,15 @@ __all__ = [
 # head while looking at the same point turns the eyes within the head, which
 # changes the feature. Head roll during reading therefore adds error that the
 # model does not correct.
-_N_TERMS = 12
+_TERMS = (
+    "1", "fx", "fy", "fx*fx", "fy*fy", "fx*fy", "yaw", "pitch",
+    "yaw*fx", "yaw*fy", "pitch*fx", "pitch*fy",
+)
+_N_TERMS = len(_TERMS)
 
 
 def _design(signals: GazeSignals) -> list[float]:
+    """The values of the design terms for one frame, in the order of ``_TERMS``."""
     fx, fy = signals.fx, signals.fy
     yaw, pitch = signals.yaw, signals.pitch
     return [
@@ -122,6 +127,21 @@ class HeadAwareGazeModel:
         nx = sum(c * v for c, v in zip(self.coeffs_x, terms, strict=True))
         ny = sum(c * v for c, v in zip(self.coeffs_y, terms, strict=True))
         return nx, ny
+
+    def describe(self) -> dict[str, object]:
+        """The fitted map and the calibrated pose range, for the session record.
+
+        ``terms`` names the design term that each coefficient multiplies, and the
+        pose range gives yaw, pitch and roll in radians.
+        """
+        return {
+            "model": "head-aware",
+            "terms": list(_TERMS),
+            "coeffs_x": list(self.coeffs_x),
+            "coeffs_y": list(self.coeffs_y),
+            "pose_lo": list(self.pose_lo),
+            "pose_hi": list(self.pose_hi),
+        }
 
     def pose_drift_degrees(self, signals: GazeSignals) -> float:
         """How far the head is outside the calibrated pose range, in degrees.

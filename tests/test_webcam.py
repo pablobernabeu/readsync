@@ -8,6 +8,7 @@ angular-error helpers are pure maths and are checked against known values.
 from __future__ import annotations
 
 import hashlib
+import importlib.metadata
 import importlib.util
 import json
 import math
@@ -803,3 +804,137 @@ def test_prepare_skips_the_hash_check_when_none_is_expected(
 def test_prepare_reports_a_missing_model_file(tmp_path: Path) -> None:
     with pytest.raises(RuntimeError, match="not found"):
         MediaPipeIrisEstimator(model_path=str(tmp_path / "missing.task")).prepare()
+
+
+class DescribedEstimator(ScriptedEstimator):
+    """A scripted estimator that describes itself for the session record."""
+
+    def describe(self) -> dict[str, object]:
+        return {"estimator": "scripted"}
+
+
+def test_a_webcam_session_records_its_settings_and_calibration(tmp_path: Path) -> None:
+    log = EventLog(tmp_path / "s.log", key=new_data_key())
+    tracker = WebcamTracker(
+        estimator=DescribedEstimator((0.5, 0.5, 1.0)),
+        camera=ScriptedCamera(),
+        screen_size=(1000, 800),
+        max_rate_hz=30.0,
+        calibration_note="cv_error=0.0179 poses=2 targets=9",
+    )
+    session = ReadingSession(
+        participant="p-anon-01",
+        tracker=tracker,
+        presenter=HeadlessPresenter(seconds_per_passage=0.2),
+        log=log,
+    )
+    session.run([Passage(id="p1", text="the cat sat on the mat")])
+    events = log.events()
+    start = next(e for e in events if e["type"] == "session_start")
+    assert start["tracker"] == {
+        "backend": "webcam",
+        "screen_size": [1000, 800],
+        "max_rate_hz": 30.0,
+        "min_confidence": 0.5,
+        "frame_timeout": 5.0,
+        "estimator": {"estimator": "scripted"},
+    }
+    calibrations = [e["detail"] for e in events if e["type"] == "calibration"]
+    assert calibrations == ["cv_error=0.0179 poses=2 targets=9"]
+
+
+def test_an_estimator_without_describe_is_recorded_by_its_class_name() -> None:
+    tracker = WebcamTracker(estimator=ScriptedEstimator(None), camera=ScriptedCamera())
+    assert tracker.describe()["estimator"] == "ScriptedEstimator"
+    assert tracker.last_calibration_message is None
+
+
+def test_an_estimators_own_calibration_message_takes_precedence() -> None:
+    class CalibratingEstimator(ScriptedEstimator):
+        def calibrate(self) -> None:
+            self.last_calibration_message = "fitted in the session: cv_error=0.0210"
+
+    tracker = WebcamTracker(
+        estimator=CalibratingEstimator(None),
+        camera=ScriptedCamera(),
+        calibration_note="fitted before the session",
+    )
+    assert tracker.last_calibration_message == "fitted before the session"
+    tracker.calibrate()
+    assert tracker.last_calibration_message == "fitted in the session: cv_error=0.0210"
+
+
+def _mapped_from_description(
+    described: dict[str, object], values: dict[str, float]
+) -> tuple[float, float]:
+    """Recompute a described map from its named terms and coefficients."""
+    terms = described["terms"]
+    assert isinstance(terms, list)
+    products = [
+        math.prod(values[factor] for factor in term.split("*")) if term != "1" else 1.0
+        for term in terms
+    ]
+    mapped = []
+    for axis in ("coeffs_x", "coeffs_y"):
+        coeffs = described[axis]
+        assert isinstance(coeffs, list)
+        mapped.append(sum(c * p for c, p in zip(coeffs, products, strict=True)))
+    return mapped[0], mapped[1]
+
+
+def test_each_map_records_the_term_that_each_coefficient_multiplies() -> None:
+    features = [(fx, fy) for fx in (0.0, 0.5, 1.0) for fy in (0.0, 0.5, 1.0)]
+    targets = [_quadratic(*f) for f in features]
+    signals = _grid_signals()
+    head_aware = HeadAwareGazeModel.fit(signals, [(s.fx + s.yaw, s.fy) for s in signals])
+    probe = _signal(0.3, 0.7, 0.15, -0.1)
+    values = {"fx": probe.fx, "fy": probe.fy, "yaw": probe.yaw, "pitch": probe.pitch}
+    cases = [
+        (AffineCalibration.fit(features, targets), (probe.fx, probe.fy), "affine"),
+        (PolynomialCalibration.fit(features, targets), (probe.fx, probe.fy), "polynomial"),
+    ]
+    for calibration, feature, name in cases:
+        described = calibration.describe()
+        assert described["model"] == name
+        assert _mapped_from_description(described, values) == pytest.approx(
+            calibration.map(feature)
+        )
+    described = head_aware.describe()
+    assert described["model"] == "head-aware"
+    assert _mapped_from_description(described, values) == pytest.approx(head_aware.map(probe))
+    assert described["pose_lo"] == list(head_aware.pose_lo)
+    assert described["pose_hi"] == list(head_aware.pose_hi)
+
+
+def test_the_estimator_records_the_model_file_by_name_and_digest(tmp_path: Path) -> None:
+    model_file = tmp_path / "face_landmarker.task"
+    model_file.write_bytes(b"model bytes")
+    signals = _grid_signals()
+    model = HeadAwareGazeModel.fit(signals, [(s.fx, s.fy) for s in signals])
+    described = MediaPipeIrisEstimator(model=model, model_path=str(model_file)).describe()
+    try:
+        mediapipe: str | None = importlib.metadata.version("mediapipe")
+    except importlib.metadata.PackageNotFoundError:
+        mediapipe = None
+    assert described == {
+        "estimator": "mediapipe-face-landmarker",
+        "mediapipe": mediapipe,
+        "model_file": "face_landmarker.task",
+        "model_sha256": hashlib.sha256(b"model bytes").hexdigest(),
+        "num_faces": 1,
+        "blink_openness": 0.15,
+        "max_pose_drift_deg": 12.0,
+        "mapping": model.describe(),
+    }
+
+
+def test_the_estimator_records_a_missing_model_file_and_map_as_none(tmp_path: Path) -> None:
+    described = MediaPipeIrisEstimator(model_path=str(tmp_path / "missing.task")).describe()
+    assert described["model_sha256"] is None
+    assert described["mapping"] is None
+    calibration = AffineCalibration.fit(
+        [(0.4, 0.4), (0.6, 0.4), (0.4, 0.6), (0.6, 0.6)],
+        [(0.2, 0.2), (0.8, 0.2), (0.2, 0.8), (0.8, 0.8)],
+    )
+    with_calibration = MediaPipeIrisEstimator(calibration=calibration).describe()
+    assert with_calibration["mapping"] == calibration.describe()
