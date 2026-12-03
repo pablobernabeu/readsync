@@ -68,6 +68,7 @@ from .text import (
     Region,
     interest_areas,
     locate,
+    regions_at,
 )
 from .trackers import Tracker
 
@@ -402,7 +403,7 @@ class ReadingSession:
                             {"type": "word_enter", "t": t, **where, "tracker_t": sample.t},
                         )
                         current_word = word_index
-                        here = [r for r in regions if r.contains_word(word_index)]
+                        here = regions_at(regions, word_index)
                         for region in active:
                             if region not in here:
                                 self._region_event(

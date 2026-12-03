@@ -22,7 +22,7 @@ from typing import Any
 
 from .stimuli import StimulusItem
 from .storage import EventLog
-from .text import FixedWidthLayout, Passage, Region, interest_areas
+from .text import FixedWidthLayout, Passage, Region, interest_areas, regions_at
 
 __all__ = ["events_to_csv", "interest_area_rows", "interest_areas_to_csv", "log_to_csv"]
 
@@ -172,7 +172,7 @@ def interest_area_rows(
         passage = item.passage if isinstance(item, StimulusItem) else item
         regions: list[Region] = item.regions if isinstance(item, StimulusItem) else []
         for area in interest_areas(passage.words, layout):
-            here = [r for r in regions if r.contains_word(area.word.index)]
+            here = regions_at(regions, area.word.index)
             rows.append(
                 {
                     "passage": passage.id,

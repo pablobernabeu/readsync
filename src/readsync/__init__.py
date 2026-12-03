@@ -56,6 +56,7 @@ from .text import (
     interest_areas,
     locate,
     region_at,
+    regions_at,
     tokenise,
 )
 from .trackers import EyeLinkTracker, GazeSample, NullTracker, Tracker
@@ -85,6 +86,7 @@ __all__ = [
     "FixedWidthLayout",
     "Region",
     "region_at",
+    "regions_at",
     "tokenise",
     "interest_areas",
     "locate",
