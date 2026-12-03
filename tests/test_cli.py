@@ -439,16 +439,17 @@ def test_an_abbreviated_option_is_not_taken_for_key_file(session: _Session) -> N
 # export
 
 
+@pytest.mark.parametrize(("typed", "rate"), [("60", 60), ("60.0", 60.0)])
 def test_export_writes_the_same_files_as_the_python_functions(
-    session: _Session, tmp_path: Path
+    session: _Session, tmp_path: Path, typed: str, rate: float
 ) -> None:
     out, quality = tmp_path / "export" / "s1.csv", tmp_path / "export" / "s1.quality.json"
-    args = ["--events", str(out), "--quality", str(quality), "--expected-rate-hz", "60"]
+    args = ["--events", str(out), "--quality", str(quality), "--expected-rate-hz", typed]
     assert _export(session, *args) == 0
     log = EventLog(session.log, key=read_key_file(session.key_file))
     expected = tmp_path / "expected"
     assert out.read_bytes() == log_to_csv(log, expected / "s1.csv").read_bytes()
-    report = log_quality(log, expected_rate_hz=60.0)
+    report = log_quality(log, expected_rate_hz=rate)
     assert quality.read_bytes() == quality_to_json(report, expected / "q.json").read_bytes()
     assert "started_utc" not in out.read_text(encoding="utf-8").splitlines()[0]
 
@@ -661,14 +662,29 @@ def test_an_expected_rate_needs_the_quality_report(session: _Session, tmp_path: 
     assert not out.exists()
 
 
-@pytest.mark.parametrize("rate", ["0", "-60", "nan", "inf", "sixty"])
+@pytest.mark.parametrize("rate", ["0", "-60", "nan", "inf", "sixty", "1" + "0" * 400])
 def test_an_expected_rate_must_be_a_positive_number(
-    session: _Session, tmp_path: Path, rate: str
+    session: _Session, tmp_path: Path, capsys: pytest.CaptureFixture[str], rate: str
 ) -> None:
     args = ["--events", str(tmp_path / "s1.csv"), "--quality", str(tmp_path / "q.json")]
     with pytest.raises(SystemExit) as exited:
         _export(session, *args, "--expected-rate-hz", rate)
     assert exited.value.code == 2
+    assert capsys.readouterr().err.endswith(
+        f"argument --expected-rate-hz: {rate!r} is not a rate. Give a positive, finite number "
+        "of samples per second.\n"
+    )
+
+
+def test_the_rate_help_says_which_rate_to_pass(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit):
+        main(["export", "--help"])
+    # The help is wrapped to the width of the terminal.
+    shown = " ".join(capsys.readouterr().out.split())
+    assert (
+        "give the lower of the display's refresh rate and the rate at which the tracker "
+        "delivers new samples" in shown
+    )
 
 
 def test_a_rate_that_the_samples_exceed_writes_nothing(

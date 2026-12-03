@@ -1,12 +1,14 @@
 """The ``readsync`` command: write keys, and verify and export session logs.
 
-The command lets someone check and export a session's encrypted log without
-writing Python, such as an analyst who works in R or a lab manager after a
-crash. ``readsync keygen`` writes a new key to a file that only its owner can
-read. ``readsync verify`` checks every record of a log and, given the head
-stored at the end of the session, that the log ends there. ``readsync export``
-writes the verified events as CSV, and the quality report as JSON, as
-:func:`readsync.export.log_to_csv` and :func:`readsync.quality.log_quality` do.
+The command lets an analyst who works in R, or a lab manager after a crash,
+check and export a session's encrypted log without writing Python.
+``readsync keygen`` writes a new key to a new file, which only its owner can
+read on systems with POSIX permissions. ``readsync verify`` checks every
+record of a log and, given the head stored at the end of the session, that
+the log ends there. ``readsync export`` writes the verified events as CSV, as
+:func:`readsync.export.log_to_csv` does, and the quality report of
+:func:`readsync.quality.log_quality` as JSON, as
+:func:`readsync.quality.quality_to_json` does.
 
 Keys are read from files, or from standard input with ``--key-file -``. A key
 given on the command line could be seen by other users of the computer and
@@ -92,12 +94,18 @@ def _rate(text: str) -> float:
         rate = float(text)
     except ValueError:
         rate = math.nan
-    # The quality report reads a rate that is not a number as no loss at all.
+    # The rate is checked here, so that a wrong one is refused with the
+    # option's name before the log is decrypted.
     if not (math.isfinite(rate) and rate > 0):
         raise argparse.ArgumentTypeError(
-            f"{text!r} is not a rate. Give a positive number of samples per second."
+            f"{text!r} is not a rate. Give a positive, finite number of samples per second."
         )
-    return rate
+    try:
+        # A rate typed as a whole number stays an int, so that the report
+        # records it as log_quality does when given that number in Python.
+        return int(text)
+    except ValueError:
+        return rate
 
 
 def _output(text: str) -> Path:
@@ -305,14 +313,15 @@ def _same_file(a: Path, b: Path) -> bool:
 
 
 def _write_privately(out: Path, write: Callable[[Path], object], *, force: bool) -> None:
-    """Create ``out`` with ``write``, readable and writable by its owner only,
-    replacing an existing file only when ``force`` is true."""
+    """Create ``out`` with ``write``, replacing an existing file only when
+    ``force`` is true. On systems with POSIX permissions, only its owner can
+    read and write it."""
     try:
         out.parent.mkdir(parents=True, exist_ok=True)
-        # The file is written in a new folder, which on POSIX systems only its
-        # owner can open, and then moved into place. Other users therefore
-        # cannot read it while it is written, and a write that fails leaves no
-        # partial file.
+        # The file is written in a new folder and then moved into place, so a
+        # write that fails leaves no partial file. On POSIX systems, only the
+        # owner can open the folder, so other users cannot read the file while
+        # it is written.
         with tempfile.TemporaryDirectory(dir=out.parent, prefix=".readsync-") as scratch:
             draft = Path(scratch) / out.name
             write(draft)
@@ -471,7 +480,7 @@ def _parser() -> argparse.ArgumentParser:
 
     keygen = commands.add_parser(
         "keygen",
-        help="write a new key to a file that only its owner can read",
+        help="write a new key to a new file",
         description="""\
 Write a new key to OUT, a new file that only its owner can read and write.
 An existing file is never replaced, and the key is never printed. Run it once
@@ -513,11 +522,13 @@ with --head to check that the log is complete.""",
         description="""\
 Verify LOG, then write its events to a CSV with one row per event. With
 --quality, also write the session's quality report as JSON. The files hold
-what log_to_csv and log_quality give in Python. If the log fails
-verification, nothing is written unless --recover is given. The files are
-created readable and writable by their owner only, and an existing file is
-replaced only with --force. They are not encrypted, so store them under the
-same controls as the participant data.""",
+what log_to_csv and quality_to_json write in Python. If the log fails
+verification, nothing is written unless --recover is given. An existing
+file is replaced only with --force. On systems with POSIX permissions, such
+as Linux and macOS, the files are created readable and writable by their
+owner only. On Windows, keep them in a folder that only you can open. They
+are not encrypted, so store them under the same controls as the
+participant data.""",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         allow_abbrev=False,
     )
@@ -540,9 +551,11 @@ same controls as the participant data.""",
         "--expected-rate-hz",
         metavar="HZ",
         type=_rate,
-        help="the rate at which new gaze samples were expected, in samples per second. "
-        "Without it, the quality report gives the loss only for an EyeLink or NullTracker "
-        "session",
+        help="the rate at which new gaze samples were expected, in samples per second. The "
+        "session polls the tracker once per frame, so give the lower of the display's refresh "
+        "rate and the rate at which the tracker delivers new samples. Without it, an EyeLink "
+        "or NullTracker session expects one sample for each frame recorded with a passage, "
+        "and for other trackers the report's sample_loss is null",
     )
     export.add_argument(
         "--include-start-time",
@@ -554,7 +567,7 @@ same controls as the participant data.""",
         "--recover",
         action="store_true",
         help="if the log fails verification, write the records before the damage and exit "
-        "with status 3",
+        "with status 3, or with status 1 when no record verifies",
     )
     export.add_argument("--force", action="store_true", help="replace files that already exist")
     export.set_defaults(run=_cmd_export)
