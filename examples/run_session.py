@@ -55,8 +55,8 @@ def main() -> None:
     session = ReadingSession(
         participant=participant,
         # The synthetic gaze from NullTracker exercises the screen path without a
-        # device.
-        tracker=NullTracker(width=size[0], height=size[1], rate_hz=60),
+        # device. It rests on each word for a quarter of a second.
+        tracker=NullTracker(width=size[0], height=size[1]),
         presenter=PsychoPyPresenter(size=size, fullscreen=False),
         log=log,
         layout=layout,

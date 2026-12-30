@@ -1,6 +1,6 @@
 # Stimuli
 
-Reading materials for readsync, stored as JSON with word-level frequency annotation. Every Zipf value is looked up from a frequency source when the files are built, so none is entered by hand, and `build_stimuli.py` regenerates all three files. The bundled values come from the wordfreq package (Speer, 2022), which makes the sets usable for development. A study that registers SUBTLEX-UK (van Heuven et al., 2014) as its frequency norm rebuilds them from a locally supplied export, which is not redistributed here:
+Reading materials for readsync, stored as JSON with word-level frequency annotation. The files come with the repository and not with the installed package, so load them by their path in a clone or a copy. Every Zipf value is looked up from a frequency source when the files are built, so none is entered by hand, and `build_stimuli.py` regenerates all three files. The bundled values come from the wordfreq package (Speer, 2022), which makes the sets usable for development. A study that registers SUBTLEX-UK (van Heuven et al., 2014) as its frequency norm rebuilds them from a locally supplied export, which is not redistributed here:
 
 ```bash
 python stimuli/build_stimuli.py --subtlex path/to/SUBTLEX-UK.txt
@@ -15,6 +15,8 @@ python stimuli/build_stimuli.py --subtlex path/to/SUBTLEX-UK.txt
 The controlled sets hold constant only what they were built to hold constant. Other properties of the chosen words, such as morphological complexity, are not controlled, and neither plausibility in the frame nor predictability has been normed. Predictability affects reading times separately from frequency (Shain, 2024), so the targets' predictability in their frames should be normed, by cloze or with a language model, before either contrast is analysed. A word read twice in a session is affected by repetition, so the build reports any target word, or an inflection of it, that occurs in the text or questions of another item in any bundled set. Compounds that contain a target, such as 'farmhouse' for 'house', are not detected. The current sets have neither.
 
 The frequency and length effects on fixation durations differ between readers. Both are larger in readers with weaker verbal skills (Kuperman & Van Dyke, 2011) and in dyslexic readers (Hawelka et al., 2010), and, measured within individuals, the length effect has proved more reliable across sessions than the frequency effect (Haller et al., 2026). The sets are small, so estimates for a single reader will be noisy.
+
+Neither controlled set holds comprehension questions, so a study that needs them adds its own.
 
 `naturalistic_en.json` holds short passages of neutral connected prose for practice and for global reading measures, each with a yes/no comprehension question and its answer. No lexical property is controlled in them, and they carry no annotated regions.
 

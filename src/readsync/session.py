@@ -28,13 +28,16 @@ discovered on the collaborators at run time. A presenter that implements
 responses. A tracker that implements ``drift_correct`` is checked before each
 passage, and one that implements ``begin_trial`` and ``end_trial`` is told
 where each trial starts and ends, which is how the EyeLink data file receives
-its trial and interest-area messages. Backends without these methods run
-without them.
+its trial and interest-area messages and how the synthetic gaze of
+``NullTracker`` finds the words. Backends without these methods run without
+them.
 """
 
 from __future__ import annotations
 
+import sys
 import uuid
+import warnings
 from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
 
@@ -101,16 +104,22 @@ class HeadlessPresenter:
     """A no-display presenter driven by a virtual clock.
 
     Each passage is shown for ``seconds_per_passage`` of virtual time, advanced in
-    steps of ``1 / rate_hz``. The clock runs continuously across passages, so
-    event times are monotonic. Deterministic, so tests are stable. Questions take
+    steps of ``1 / rate_hz``. In the default of ten seconds, the synthetic gaze of
+    ``NullTracker`` reads 40 words, or crosses a 1920-pixel screen, so longer
+    passages need more time. The clock runs continuously across passages, so event
+    times are monotonic. Deterministic, so tests are stable. Questions take
     ``seconds_per_question`` each and are answered from ``scripted_responses`` by
     question id, defaulting to yes, so response handling is testable end to end.
+    ``close`` warns about scripted responses whose question was never asked, since
+    a mistyped id would otherwise leave its question with the default answer. It
+    gives no warning when an error has stopped the session, because the remaining
+    questions then go unasked in any case.
     """
 
     def __init__(
         self,
         *,
-        seconds_per_passage: float = 2.0,
+        seconds_per_passage: float = 10.0,
         rate_hz: int = 60,
         seconds_per_question: float = 1.0,
         scripted_responses: dict[str, bool] | None = None,
@@ -119,12 +128,13 @@ class HeadlessPresenter:
         self.rate_hz = rate_hz
         self.seconds_per_question = seconds_per_question
         self.scripted_responses = dict(scripted_responses or {})
+        self._asked: set[str] = set()
         self._clock = 0.0
         self._frames = 0
         self._i = 0
 
     def start_passage(self, passage: Passage, areas: list[InterestArea]) -> None:
-        self._frames = max(1, int(self.seconds_per_passage * self.rate_hz))
+        self._frames = max(1, round(self.seconds_per_passage * self.rate_hz))
         self._i = 0
 
     def tick(self) -> tuple[float, bool]:
@@ -145,11 +155,17 @@ class HeadlessPresenter:
     def ask(self, question: Question) -> QuestionResponse:
         onset = self._clock
         self._clock += self.seconds_per_question
+        self._asked.add(question.id)
         response = self.scripted_responses.get(question.id, True)
         return QuestionResponse(onset=onset, response_time=self._clock, response=response)
 
     def close(self) -> None:
-        return None
+        unused = [key for key in self.scripted_responses if key not in self._asked]
+        if unused and sys.exc_info()[0] is None:
+            warnings.warn(
+                f"no question was asked for the scripted responses {', '.join(unused)}",
+                stacklevel=2,
+            )
 
 
 @dataclass(frozen=True)

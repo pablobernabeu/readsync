@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 
 from readsync.trackers import (
+    GazeSample,
     NullTracker,
     _gaze_from_components,
     _validate_edf_name,
@@ -60,6 +61,51 @@ def test_null_tracker_is_silent_until_recording() -> None:
     assert sample is not None and sample.valid
     tracker.stop_recording()
     assert tracker.poll(0.2) is None
+
+
+def _polls(tracker: NullTracker, times: list[float]) -> list[GazeSample]:
+    samples = [tracker.poll(t) for t in times]
+    assert all(sample is not None for sample in samples)
+    return [sample for sample in samples if sample is not None]
+
+
+def test_null_tracker_starts_its_sweep_at_the_left_edge_with_every_recording() -> None:
+    tracker = NullTracker(width=1920, height=1080)
+    for onset in (3.7, 12.1):
+        tracker.start_recording()
+        first, later = _polls(tracker, [onset, onset + 5.0])
+        tracker.stop_recording()
+        assert (first.x, first.y) == (0.0, 540.0)
+        assert later.x == pytest.approx(1000.0)
+
+
+def test_null_tracker_rests_on_each_word_line_by_line() -> None:
+    from readsync.text import FixedWidthLayout, interest_areas, tokenise
+
+    layout = FixedWidthLayout(max_chars_per_line=10)
+    areas = interest_areas(tokenise("one two three four five"), layout)
+    assert len({area.y1 for area in areas}) == 3
+    tracker = NullTracker()
+    tracker.begin_trial("p1", areas)
+    tracker.start_recording()
+    samples = _polls(tracker, [8.0 + 0.25 * i for i in range(7)])
+    centres = [((area.x1 + area.x2) / 2, (area.y1 + area.y2) / 2) for area in areas]
+    # The gaze stays on the last word once the passage has been read.
+    assert [(s.x, s.y) for s in samples] == [*centres, centres[-1], centres[-1]]
+
+
+def test_null_tracker_repeats_a_sample_until_the_next_one_is_due() -> None:
+    tracker = NullTracker(rate_hz=30)
+    tracker.start_recording()
+    samples = _polls(tracker, [5.0 + i / 60 for i in range(6)])
+    assert samples[0] == samples[1] and samples[2] == samples[3] and samples[4] == samples[5]
+    assert [s.t for s in samples[::2]] == pytest.approx([5.0, 5.0 + 1 / 30, 5.0 + 2 / 30])
+
+
+@pytest.mark.parametrize("rate_hz", [0, -60])
+def test_null_tracker_refuses_a_rate_that_is_not_positive(rate_hz: int) -> None:
+    with pytest.raises(ValueError, match="rate_hz must be positive"):
+        NullTracker(rate_hz=rate_hz)
 
 
 def test_eyelink_connect_without_pylink_raises_clearly(monkeypatch: pytest.MonkeyPatch) -> None:

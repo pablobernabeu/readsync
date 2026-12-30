@@ -2,23 +2,26 @@
 
 from __future__ import annotations
 
+import warnings
 from pathlib import Path
+
+import pytest
 
 from readsync.markers import NullMarkerSink
 from readsync.security import new_data_key
 from readsync.session import HeadlessPresenter, ReadingSession
-from readsync.stimuli import Question, StimulusItem
+from readsync.stimuli import Question, StimulusItem, load_stimulus_set
 from readsync.storage import EventLog
 from readsync.text import FixedWidthLayout, Passage, Region
 from readsync.trackers import GazeSample, NullTracker
+
+_STIMULI = Path(__file__).resolve().parent.parent / "stimuli"
 
 
 def test_headless_session_records_an_auditable_log(tmp_path: Path) -> None:
     key = new_data_key()
     log = EventLog(tmp_path / "s.log", key=key)
     markers = NullMarkerSink()
-    # Place the text where the NullTracker's synthetic gaze sweeps (screen mid),
-    # so the run produces region-entry events as a real reading session would.
     session = ReadingSession(
         participant="p-anon-01",
         tracker=NullTracker(width=1920, height=1080, rate_hz=30),
@@ -39,6 +42,79 @@ def test_headless_session_records_an_auditable_log(tmp_path: Path) -> None:
     assert any(m.label == "passage_onset" for m in markers.markers)
     # the synthetic gaze should land on at least one word
     assert any(e["type"] == "word_enter" for e in events)
+
+
+@pytest.mark.parametrize(
+    "layout",
+    [FixedWidthLayout(), FixedWidthLayout(char_width=30, line_height=75, max_chars_per_line=55)],
+    ids=["default", "large"],
+)
+@pytest.mark.parametrize(
+    "name", ["controlled_freq_en.json", "controlled_length_en.json", "naturalistic_en.json"]
+)
+def test_a_default_rehearsal_reads_every_word_of_the_stimulus_sets(
+    tmp_path: Path, name: str, layout: FixedWidthLayout
+) -> None:
+    items = load_stimulus_set(_STIMULI / name).items
+    log = EventLog(tmp_path / "s.log", key=new_data_key())
+    session = ReadingSession(
+        participant="p",
+        tracker=NullTracker(),
+        presenter=HeadlessPresenter(),
+        log=log,
+        layout=layout,
+    )
+    session.run_items(items)
+    events = log.events()
+    entered = [(e["passage"], e["word"]) for e in events if e["type"] == "word_enter"]
+    assert entered == [(i.passage.id, w.index) for i in items for w in i.passage.words]
+    regions = [(e["passage"], e["region"]) for e in events if e["type"] == "region_enter"]
+    assert regions == [(i.passage.id, r.id) for i in items for r in i.regions]
+
+
+def test_the_number_of_frames_is_rounded() -> None:
+    # 8.2 * 60 is 491.99999999999994 in floating point.
+    presenter = HeadlessPresenter(seconds_per_passage=8.2, rate_hz=60)
+    presenter.start_passage(Passage(id="p1", text="a"), [])
+    frames = 1
+    while not presenter.tick()[1]:
+        frames += 1
+    assert frames == 492
+
+
+def test_a_scripted_response_without_its_question_gives_a_warning() -> None:
+    question = Question(id="p1-q1", text="Did the cat sit?", answer=False)
+    mistyped = HeadlessPresenter(scripted_responses={"p1-q": False})
+    assert mistyped.ask(question).response is True  # the documented default
+    with pytest.warns(UserWarning, match="scripted responses p1-q$"):
+        mistyped.close()
+    matching = HeadlessPresenter(scripted_responses={"p1-q1": False})
+    assert matching.ask(question).response is False
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        matching.close()
+
+
+def test_an_unasked_question_does_not_hide_the_error_that_stopped_the_session(
+    tmp_path: Path,
+) -> None:
+    class _Failing(HeadlessPresenter):
+        def tick(self) -> tuple[float, bool]:
+            raise RuntimeError("display lost")
+
+    question = Question(id="p1-q1", text="Did the cat sit?", answer=False)
+    session = ReadingSession(
+        participant="p",
+        tracker=NullTracker(),
+        presenter=_Failing(scripted_responses={"p1-q1": False}),
+        log=EventLog(tmp_path / "s.log", key=new_data_key()),
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        with pytest.raises(RuntimeError, match="display lost"):
+            session.run_items(
+                [StimulusItem(passage=Passage(id="p1", text="the cat sat"), questions=[question])]
+            )
 
 
 def test_session_can_run_without_the_offline_guard(tmp_path: Path) -> None:
@@ -333,8 +409,6 @@ def test_session_events_carry_the_session_clock_and_a_completion_status(
 
 
 def test_a_crashed_session_is_closed_as_aborted(tmp_path: Path) -> None:
-    import pytest
-
     class _Failing(HeadlessPresenter):
         def tick(self) -> tuple[float, bool]:
             raise RuntimeError("display lost")
@@ -365,8 +439,6 @@ def test_session_start_names_the_session_and_its_plan(tmp_path: Path) -> None:
 
 
 def test_a_log_that_already_holds_a_session_is_refused(tmp_path: Path) -> None:
-    import pytest
-
     log = EventLog(tmp_path / "s.log", key=new_data_key())
     log.append({"type": "note"})
     session = ReadingSession(
@@ -462,8 +534,6 @@ def test_an_escalated_drift_check_logs_the_calibration_even_if_its_message_repea
 
 
 def test_a_tracker_frame_that_differs_from_the_window_is_refused(tmp_path: Path) -> None:
-    import pytest
-
     class _Framed(NullTracker):
         screen_size = (1920, 1080)
 
@@ -493,8 +563,6 @@ class _Recorder(NullTracker):
 
 
 def test_a_passage_that_does_not_fit_fails_before_the_tracker_connects(tmp_path: Path) -> None:
-    import pytest
-
     class _Windowed(HeadlessPresenter):
         size = (400, 300)
 
@@ -512,8 +580,6 @@ def test_a_passage_that_does_not_fit_fails_before_the_tracker_connects(tmp_path:
 
 
 def test_the_tracker_is_closed_when_the_log_cannot_be_synced(tmp_path: Path) -> None:
-    import pytest
-
     class _FailingLog(EventLog):
         def sync(self) -> None:
             raise OSError("disk full")

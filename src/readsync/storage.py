@@ -3,12 +3,12 @@
 A reading session produces a stream of events: word entries, region entries
 and exits, passage boundaries, participant responses, tracker checks and gaze
 samples. ``EventLog`` writes each event as one encrypted line, so the contents
-are unreadable at rest and an altered record fails authentication when read.
-Records form a hash chain, so deleting or reordering records inside the log is
-detected. Removing the newest records leaves a valid shorter chain, so
-completeness is judged by the closing ``session_end`` event, whose ``status`` is
-``completed`` for a session that finished normally. A study that needs stronger
-assurance can store the final chain hash separately.
+are unreadable at rest and a record whose content was altered fails
+authentication when read. Records form a hash chain, so deleting or reordering
+records inside the log is detected. Removing the newest records leaves a valid
+shorter chain, so completeness is judged by the closing ``session_end`` event,
+whose ``status`` is ``completed`` for a session that finished normally. A study
+that needs stronger assurance can store the final chain hash separately.
 
 The log is append-only and assumes a single writer per file. Each instance
 caches the chain tail at construction, so two processes appending to one file
@@ -44,6 +44,12 @@ class IntegrityError(Exception):
 
 def _chain_hash(prev_hash: str, payload: bytes) -> str:
     return hashlib.sha256(prev_hash.encode("ascii") + payload).hexdigest()
+
+
+def _unreadable(seq: int, exc: Exception) -> str:
+    """Say which record could not be read. A wrong key fails at the first one."""
+    hint = ", so the key may be wrong" if seq == 0 else ""
+    return f"record {seq} could not be read: {str(exc).rstrip('.')}{hint}"
 
 
 class EventLog:
@@ -93,15 +99,20 @@ class EventLog:
         self._seq += 1
 
     def _iter_records(self) -> Iterator[dict[str, Any]]:
+        seq = 0
         with self.path.open("rb") as fh:
             for line in fh:
                 line = line.strip()
                 if not line:
                     continue
-                payload = decrypt(line, self._key)
+                try:
+                    payload = decrypt(line, self._key)
+                except DecryptionError as exc:
+                    raise DecryptionError(_unreadable(seq, exc)) from exc
                 record = json.loads(payload)
                 record["_payload"] = payload
                 yield record
+                seq += 1
 
     @property
     def head(self) -> tuple[int, str]:
@@ -124,7 +135,8 @@ class EventLog:
         """Decrypt, verify the full chain and return the events in order.
 
         Raises :class:`readsync.security.DecryptionError` if a record fails
-        authentication and :class:`IntegrityError` if the chain is broken.
+        authentication and :class:`IntegrityError` if the chain is broken. Both
+        name the record by its number, counted from 0.
         """
         out: list[dict[str, Any]] = []
         last_hash = _GENESIS
@@ -160,7 +172,7 @@ def recover_events(path: str | Path, *, key: bytes) -> tuple[list[dict[str, Any]
                 payload = decrypt(line, key)
                 record = json.loads(payload)
             except (DecryptionError, ValueError) as exc:
-                return out, f"record {seq} could not be read: {exc}"
+                return out, _unreadable(seq, exc)
             if record.get("seq") != seq or record.get("prev") != last_hash:
                 return out, f"chain broken at record {seq}"
             last_hash = _chain_hash(last_hash, payload)

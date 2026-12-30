@@ -9,7 +9,7 @@ readsync is a small set of modules behind narrow interfaces. Code that needs res
 | `security` | Pseudonymisation, encryption of log records and the offline `NetworkGuard`. |
 | `storage` | `EventLog`, an encrypted, append-only, hash-chained record. |
 | `text` | Passages, tokenisation, fixed-width word interest areas and multi-word `Region` spans labelled by reading layer. |
-| `stimuli` | Loads annotated reading materials from JSON and checks the annotation. |
+| `stimuli` | Loads annotated reading materials from JSON and checks the annotation. The sets in `stimuli/` come with the repository and not with the installed package. |
 | `trackers` | The `Tracker` protocol, the synthetic `NullTracker` and the `EyeLinkTracker` backend over SR Research's pylink. |
 | `markers` | The `MarkerSink` protocol and sinks for memory, Lab Streaming Layer, the EyeLink data file and several sinks at once. |
 | `session` | The `Presenter` protocol, the display-free `HeadlessPresenter` and `ReadingSession`, which runs passages as tracker trials and logs every event. |
@@ -23,9 +23,9 @@ readsync is a small set of modules behind narrow interfaces. Code that needs res
 
 The core depends only on `cryptography`. PsychoPy, pylink, Lab Streaming Layer and MediaPipe are optional extras imported only when used, so importing readsync never loads a display or a device driver, and the code that handles participant data stays small.
 
-`Tracker`, `MarkerSink` and `Presenter` are `typing.Protocol` interfaces, and the session depends only on them. A new backend is added by implementing the protocol, with no change to the session. Optional capabilities are looked up at run time: a presenter may offer `now`, `ask` and `show_prompt`, and a tracker may offer `drift_correct`, `begin_trial`, `end_trial` and `last_calibration_message`. Backends without them run without those steps.
+`Tracker`, `MarkerSink` and `Presenter` are `typing.Protocol` interfaces, and the session depends only on them. A new backend is added by implementing the protocol, with no change to the session. Optional capabilities are looked up at run time: a presenter may offer `now`, `ask` and `show_prompt`, and a tracker may offer `drift_correct`, `begin_trial`, `end_trial` and `last_calibration_message`. Backends without them run without those steps. `NullTracker` takes each passage's interest areas from `begin_trial`, so its synthetic gaze reads the words line by line wherever the layout places them.
 
-The log is append-only so that the record can be audited, and changes to it are detected through record authentication and a hash chain rather than through file-system permissions (see [SECURITY.md](SECURITY.md)). The session syncs the log to disk after every passage, and `recover_events` returns the records before any damage left by a crash.
+The log is append-only so that the record can be audited, and changes to the content or order of its records are detected through record authentication and a hash chain rather than through file-system permissions (see [SECURITY.md](SECURITY.md)). The session syncs the log to disk after every passage, and `recover_events` returns the records before any damage left by a crash.
 
 ## Trials and timing
 
@@ -66,6 +66,8 @@ Every session writes one encrypted log, and a session refuses a log that already
 readsync records and synchronises, and leaves analysis to established tools. The EyeLink data file holds the full-rate gaze, the markers as messages and one trial per passage. Each trial names its interest-area set, a separate file written beside the local copy of the data file, so that Data Viewer can segment the recording by passage and load the word boxes. A recording from a tracker is still needed to confirm that Data Viewer reads these trials and interest-area sets as intended. The interest-area files must be kept with the data file. After conversion to ASC, the data file can be read by Python and R tools such as [Eyekit](https://github.com/jwcarr/eyekit). The interest-area CSV gives each word's box and annotated regions, so fixations detected by any tool can be assigned to the boxes the session used.
 
 The quality report supplies figures for two items of a minimal reporting guideline for eye-tracking research (Dunn et al., 2024), the calibration outcomes and drift checks (A9) and data loss among the polled samples (A12). For each passage, it gives the number of polled samples, the share that were invalid, the share of expected samples that never arrived, the longest stretch without a sample, counted from onset to offset, and the number of samples that repeated the tracker's previous time. Because the session polls once per display frame, the expected rate is the lower of the display's refresh rate and the tracker's output rate. The report also lists the logged calibrations and drift checks, the comprehension score, the session's status and the number of passages it planned.
+
+A constant delay does not show in the quality report, because samples that all arrive late by the same amount are still complete, valid and evenly spaced. With an EyeLink, it has to be measured in the data file, where markers and samples share one clock. When the markers are sent there, the delay of the online events is the time from the first sample on a word to that word's `word_enter` message.
 
 ## Webcam gaze
 

@@ -32,6 +32,9 @@ __all__ = ["GazeSample", "Tracker", "NullTracker", "EyeLinkTracker"]
 # repeated here so the validity logic can be tested without the SDK.
 _MISSING_DATA = -32768.0
 
+# How long the synthetic gaze of NullTracker rests on each word.
+_SECONDS_PER_WORD = 0.25
+
 
 @dataclass(frozen=True)
 class GazeSample:
@@ -60,16 +63,32 @@ class Tracker(Protocol):
 class NullTracker:
     """A hardware-free tracker that returns deterministic synthetic gaze.
 
-    It traces a slow left-to-right sweep so that sessions, logging and export can
-    be exercised end to end without a device. It is for development and testing
-    only and must never be used to collect research data.
+    It lets sessions, logging and export be exercised end to end without a device.
+    It is for development and testing only and must never be used to collect
+    research data.
+
+    A session hands over the interest areas of each passage in
+    :meth:`begin_trial`. The gaze then rests on the centre of every word in turn
+    for a quarter of a second, one line after another, and stays on the last word
+    until recording stops, so a passage shown for a quarter of a second per word
+    is read to its end. Without interest areas, the gaze sweeps across the middle
+    of the screen from left to right at 200 pixels a second, again and again. In
+    both cases, it starts afresh with every recording.
+
+    ``rate_hz`` is the number of new samples a second. A poll that comes before
+    the next sample is due returns the last one again, with the same time, as
+    polling the newest sample of a slow tracker does. The rate must be positive.
     """
 
-    def __init__(self, *, width: int = 1920, height: int = 1080, rate_hz: int = 60) -> None:
+    def __init__(self, *, width: int = 1920, height: int = 1080, rate_hz: int = 1000) -> None:
+        if rate_hz <= 0:
+            raise ValueError("rate_hz must be positive")
         self.width = width
         self.height = height
         self.rate_hz = rate_hz
         self._recording = False
+        self._start: float | None = None
+        self._areas: list[InterestArea] = []
 
     def connect(self) -> None:
         return None
@@ -77,8 +96,13 @@ class NullTracker:
     def calibrate(self) -> None:
         return None
 
+    def begin_trial(self, trial_id: str, areas: Sequence[InterestArea]) -> None:
+        """Take the interest areas of the passage that the gaze follows next."""
+        self._areas = list(areas)
+
     def start_recording(self) -> None:
         self._recording = True
+        self._start = None  # set by the first poll, which brings the session time
 
     def stop_recording(self) -> None:
         self._recording = False
@@ -86,9 +110,19 @@ class NullTracker:
     def poll(self, t: float) -> GazeSample | None:
         if not self._recording:
             return None
-        x = (t * 200.0) % self.width
-        y = self.height / 2 + 20.0 * math.sin(t * 2.0)
-        return GazeSample(t=t, x=x, y=y, valid=True)
+        if self._start is None:
+            self._start = t
+        # The time of the newest sample. The small tolerance absorbs rounding
+        # errors in the session clock, which would otherwise repeat samples.
+        elapsed = math.floor((t - self._start) * self.rate_hz + 1e-3) / self.rate_hz
+        if self._areas:
+            index = min(int(elapsed / _SECONDS_PER_WORD), len(self._areas) - 1)
+            area = self._areas[index]
+            x, y = (area.x1 + area.x2) / 2, (area.y1 + area.y2) / 2
+        else:
+            x = (elapsed * 200.0) % self.width
+            y = self.height / 2 + 20.0 * math.sin(elapsed * 2.0)
+        return GazeSample(t=self._start + elapsed, x=x, y=y, valid=True)
 
     def close(self) -> None:
         return None

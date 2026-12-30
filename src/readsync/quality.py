@@ -7,13 +7,18 @@ studies to report (Dunn et al., 2024, https://doi.org/10.3758/s13428-023-02187-1
 This module computes that report from the verified event log. It summarises the
 gaze polled during each passage and the logged checks. The tracker's own data
 file remains the full-rate record.
+
+A constant delay does not show in the report, because samples that all arrive
+late by the same amount are still complete, valid and evenly spaced. With an
+EyeLink, it has to be measured in the data file, where the markers and the
+samples share one clock.
 """
 
 from __future__ import annotations
 
 import json
 from collections.abc import Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -121,7 +126,7 @@ def _passage_quality(
         loss = max(0.0, 1.0 - len(gaze) / _expected_samples(duration, expected_rate_hz))
     return PassageQuality(
         passage=passage,
-        duration=round(duration, 3),
+        duration=duration,
         n_samples=len(gaze),
         n_invalid=invalid,
         invalid_proportion=round(invalid / len(gaze), 4) if gaze else 0.0,
@@ -207,7 +212,8 @@ def session_quality(
     n_samples = sum(p.n_samples for p in passages)
     invalid = sum(p.n_invalid for p in passages)
     # Every passage counts towards the session figures, including one that
-    # recorded no samples, so a passage with no data shows up as loss.
+    # recorded no samples, so a passage with no data shows up as loss. The
+    # durations are rounded only when the report is put together.
     total_duration = sum(p.duration for p in passages)
     intervals = sum(max(p.n_samples - 1, 0) for p in passages)
     observed = intervals / total_duration if total_duration > 0 else 0.0
@@ -232,7 +238,7 @@ def session_quality(
         drift_errors=drift_errors,
         n_responses=n_responses,
         n_correct=n_correct,
-        passages=passages,
+        passages=[replace(p, duration=round(p.duration, 3)) for p in passages],
     )
 
 

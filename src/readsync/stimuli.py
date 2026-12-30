@@ -20,8 +20,9 @@ whitespace or ``=``, because they travel verbatim in the ``key=value`` marker
 messages sent to the eye-tracker and the EEG stream.
 
 The materials are the experimenter's responsibility. A controlled reading study
-needs items matched on length, frequency and other properties. The bundled sets
-are described in stimuli/README.md.
+needs items matched on length, frequency and other properties. The sets in the
+repository's stimuli folder are described in stimuli/README.md. They are not part
+of the installed package.
 """
 
 from __future__ import annotations

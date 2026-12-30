@@ -15,12 +15,12 @@ from readsync.text import FixedWidthLayout, Passage
 from readsync.trackers import NullTracker
 
 
-def _recorded_log(tmp_path: Path) -> EventLog:
+def _recorded_log(tmp_path: Path, *, tracker_hz: int, display_hz: int) -> EventLog:
     log = EventLog(tmp_path / "s.log", key=new_data_key())
     session = ReadingSession(
         participant="p-anon-q",
-        tracker=NullTracker(width=1920, height=1080, rate_hz=30),
-        presenter=HeadlessPresenter(seconds_per_passage=1.0, rate_hz=30),
+        tracker=NullTracker(width=1920, height=1080, rate_hz=tracker_hz),
+        presenter=HeadlessPresenter(seconds_per_passage=1.0, rate_hz=display_hz),
         log=log,
         layout=FixedWidthLayout(
             char_width=16, line_height=40, max_chars_per_line=80, x0=50, y0=525
@@ -31,15 +31,38 @@ def _recorded_log(tmp_path: Path) -> EventLog:
 
 
 def test_report_summarises_a_recorded_session(tmp_path: Path) -> None:
-    report = log_quality(_recorded_log(tmp_path), expected_rate_hz=30)
+    log = _recorded_log(tmp_path, tracker_hz=60, display_hz=30)
+    report = log_quality(log, expected_rate_hz=30)
     assert report.participant == "p-anon-q"
     assert report.n_passages == 2
     assert report.n_samples > 0
     assert report.invalid_proportion == 0.0  # the NullTracker never blinks
     # the headless clock polls at the expected rate, so loss is near zero
     assert report.sample_loss is not None and report.sample_loss < 0.1
+    assert report.n_stale == 0  # the tracker is faster than the display
     assert len(report.passages) == 2
     assert all(p.duration > 0 for p in report.passages)
+
+
+def test_a_tracker_slower_than_the_display_shows_as_repeated_samples(tmp_path: Path) -> None:
+    log = _recorded_log(tmp_path, tracker_hz=30, display_hz=60)
+    report = log_quality(log, expected_rate_hz=60)
+    # Each passage has 60 frames, and every second frame polls an old sample.
+    assert [(p.n_samples, p.n_stale) for p in report.passages] == [(60, 30), (60, 30)]
+    assert report.n_stale == 60
+
+
+def test_session_figures_use_the_unrounded_durations() -> None:
+    # 122 samples at 60 Hz last 2.01666... s, which the passage figures show as 2.017.
+    events = [
+        {"type": "passage_onset", "t": 0.0, "passage": "p1"},
+        *({"type": "gaze", "t": i / 60, "x": 1.0, "y": 1.0, "valid": True} for i in range(122)),
+        {"type": "passage_offset", "t": 121 / 60, "passage": "p1"},
+    ]
+    report = session_quality(events, expected_rate_hz=60)
+    assert report.passages[0].duration == 2.017
+    assert report.passages[0].sample_loss == 0.0
+    assert report.sample_loss == 0.0
 
 
 def test_report_counts_checks_and_responses() -> None:

@@ -64,6 +64,85 @@ def test_deleting_a_record_is_detected(tmp_path: Path) -> None:
         EventLog(path, key=key).events()
 
 
+def test_the_error_names_the_altered_record(tmp_path: Path) -> None:
+    from readsync.storage import recover_events
+
+    key = new_data_key()
+    path = tmp_path / "events.log"
+    log = EventLog(path, key=key)
+    for index in range(3):
+        log.append({"type": "gaze", "t": float(index)})
+    lines = path.read_bytes().splitlines()
+    middle = len(lines[1]) // 2
+    swapped = b"B" if lines[1][middle : middle + 1] == b"A" else b"A"
+    lines[1] = lines[1][:middle] + swapped + lines[1][middle + 1 :]
+    path.write_bytes(b"\n".join(lines) + b"\n")
+    with pytest.raises(DecryptionError, match="record 1 could not be read") as opened:
+        EventLog(path, key=key)
+    with pytest.raises(DecryptionError, match="record 1 could not be read"):
+        log.events()
+    assert "key" not in str(opened.value)
+    assert recover_events(path, key=key)[1] == str(opened.value)
+
+
+def test_a_wrong_key_is_named_as_a_possible_cause(tmp_path: Path) -> None:
+    from readsync.storage import recover_events
+
+    path = tmp_path / "events.log"
+    EventLog(path, key=new_data_key()).append({"type": "a"})
+    with pytest.raises(DecryptionError, match="record 0 .* the key may be wrong"):
+        EventLog(path, key=new_data_key())
+    events, problem = recover_events(path, key=new_data_key())
+    assert events == []
+    assert problem is not None and "the key may be wrong" in problem
+
+
+def test_changes_that_leave_the_content_alone_go_unreported(tmp_path: Path) -> None:
+    # SECURITY.md states this limit of the check.
+    key = new_data_key()
+    path = tmp_path / "events.log"
+    log = EventLog(path, key=key)
+    log.append({"type": "a"})
+    log.append({"type": "b"})
+    events, head = log.events(), log.head
+    first, second = path.read_bytes().splitlines()
+    path.write_bytes(first[:20] + b" " + first[20:] + b"\n\n  " + second + b" \n")
+    reopened = EventLog(path, key=key)
+    assert reopened.events() == events
+    assert reopened.head == head
+
+
+def test_a_change_to_the_unused_base64_bits_goes_unreported(tmp_path: Path) -> None:
+    # SECURITY.md states this limit of the check.
+    alphabet = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+    key = new_data_key()
+    path = tmp_path / "events.log"
+    log = EventLog(path, key=key)
+    # The three lengths differ by one cipher block, so one record ends in '=='.
+    for length in (0, 16, 32):
+        log.append({"type": "note", "text": "x" * length})
+    events, head = log.events(), log.head
+    lines = path.read_bytes().splitlines()
+    index = next(i for i, line in enumerate(lines) if line.endswith(b"=="))
+    last = alphabet.index(lines[index][-3:-2])
+    assert last % 16 == 0  # the last four bits of this character carry no data
+    lines[index] = lines[index][:-3] + alphabet[last + 1 : last + 2] + b"=="
+    path.write_bytes(b"\n".join(lines) + b"\n")
+    reopened = EventLog(path, key=key)
+    assert reopened.events() == events
+    assert reopened.head == head
+
+
+def test_a_malformed_key_gives_a_readable_problem(tmp_path: Path) -> None:
+    from readsync.storage import recover_events
+
+    path = tmp_path / "events.log"
+    EventLog(path, key=new_data_key()).append({"type": "a"})
+    events, problem = recover_events(path, key=b"short")
+    assert events == []
+    assert problem is not None and problem.endswith("bytes, so the key may be wrong")
+
+
 def test_a_torn_final_write_is_recovered_up_to_the_damage(tmp_path: Path) -> None:
     from readsync.security import DecryptionError
     from readsync.storage import recover_events

@@ -5,9 +5,9 @@ three controls it relies on. ``pseudonymise`` derives a stable code from an
 identifier with HMAC-SHA256 under a study key, so a participant's sessions can be
 linked while the identifier cannot be recovered without the key. ``encrypt`` and
 ``decrypt`` wrap Fernet, which uses AES-128 in CBC mode authenticated with
-HMAC-SHA256, so an altered record is detected when it is read. ``NetworkGuard``
-blocks outbound connections from Python code while a session runs. SECURITY.md
-sets out what each control covers and where it stops.
+HMAC-SHA256, so a change to a record's content is detected when it is read.
+``NetworkGuard`` blocks outbound connections from Python code while a session
+runs. SECURITY.md sets out what each control covers and where it stops.
 """
 
 from __future__ import annotations
@@ -85,8 +85,8 @@ def encrypt(data: bytes, key: bytes) -> bytes:
 def decrypt(token: bytes, key: bytes) -> bytes:
     """Decrypt and authenticate ``token``.
 
-    Raises :class:`DecryptionError` if the token was altered or the key is wrong,
-    which is how tampering with stored data is detected.
+    Raises :class:`DecryptionError` if the token's content was altered or the key
+    is wrong, which is how tampering with stored data is detected.
     """
     try:
         return Fernet(key).decrypt(token)
