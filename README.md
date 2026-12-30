@@ -4,7 +4,7 @@
 
 readsync is a Python toolkit for reading experiments that record eye movements and, optionally, EEG. It presents annotated reading materials and turns gaze into word and region events as each passage is read. The same events reach the eye-tracker's data file and the EEG recording as markers. Comprehension questions tied to the materials are asked and scored, and the session is kept in an encrypted, tamper-evident log.
 
-## What it provides
+## Features
 
 Reading materials are JSON files. A passage can carry multi-word regions, each labelled with the component of reading it is built to load, such as decoding or vocabulary. A passage can also carry yes/no comprehension questions tied to those regions. Word interest areas come from a fixed-width layout, so each word's box on screen follows from its position in the text. The bundled sets and the format are described in [stimuli/README.md](stimuli/README.md).
 

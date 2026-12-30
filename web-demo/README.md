@@ -10,7 +10,7 @@ The MediaPipe runtime, the model and their licence are vendored by `scripts/fetc
 
 `firebase.json` sets the response headers. The Content-Security-Policy restricts every source to the site's own origin. It adds `'wasm-unsafe-eval'` for MediaPipe's WebAssembly and allows URLs that the browser creates locally: `blob:` and `data:` for images, `blob:` for media and `blob:` for workers. Neither the demo nor MediaPipe 0.10.35 starts a worker, so `worker-src` could be narrowed to `'self'` once the page has been checked in a browser with that setting. `connect-src` allows only the site's own origin, and the site has no server-side endpoint, so the page's scripts cannot send data to another host by fetch, XHR or WebSocket. The Permissions-Policy allows the camera for this origin and disables the microphone and geolocation. Framing is refused, and the site uses no analytics, cookies or trackers. Firebase Hosting and its emulator apply these headers, whereas another static server would not.
 
-## What it does
+## Course of a session
 
 The page loads the model and the stimuli before asking for camera access, so the permission prompt appears only once the page is ready. It then calibrates on a 3 by 3 grid of dots at each of two head positions, so that the model can learn how head pose shifts the iris feature. It reports a cross-validated error, holding out each target at both positions, flags errors above 6% of the screen and offers a redo. The webcam self-view is hidden while the dots are shown, so it cannot cover the corner targets.
 

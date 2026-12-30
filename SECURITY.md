@@ -2,7 +2,7 @@
 
 readsync records data from human participants. This document sets out what the toolkit protects, how it does so and where that protection ends.
 
-## What is protected
+## Scope of the protections
 
 The protections below apply to the session log that `EventLog` writes. It holds the gaze samples polled during each passage, the passage, word and region events, the comprehension responses and the calibration and drift-check outcomes. A session also produces files that readsync does not encrypt: the event and quality exports, which are plain CSV and JSON, and the EyeLink data file (EDF), which holds the full-rate gaze record. These need the same storage controls as any participant data. The interest-area files hold stimulus geometry only.
 
